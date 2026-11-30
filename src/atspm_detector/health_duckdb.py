@@ -121,7 +121,10 @@ OPTIONS = {"silent_limits": True, "silent_merge": True, "no_recovery_cap": True,
            # 2026-11-30 (user, 08165 P3): a detector of the same phase silent or near zero with a proven lane closure is
            # in that closure over the time they share, not a fault (a stop bar has no stop bar on its phase or the paired
            # phase to take its traffic back) (judge/closure.sql)
-           "closure_mates": True}
+           "closure_mates": True,
+           # 2026-11-30 (user, 2B346 det 63): a timing-plan switch needs a real pattern change at both ends (not the
+           # midnight re-log of the same pattern, not the window end) and none inside it (judge/closure.sql)
+           "plan_real_change": True}
 OPTIONS_OFF = {k: (None if k == "lane_pairs" else k == "occ_strict") for k in OPTIONS}   # 1.2.0, time ON not imputed
 NEMA_PAIRS = ((2, 5), (1, 6), (3, 8), (4, 7))
 # option preempt_holds: a preemption runs from its call input on (102) or entry (105) to the first input off (104), max

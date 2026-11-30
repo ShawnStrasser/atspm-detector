@@ -201,11 +201,29 @@ WHERE rk = 1
 {% set tol = 1 %}
 {% if opt['plan_switch'] %}
 {{ ad.ev131() }}
+{% if opt['plan_real_change'] %}
+{# option plan_real_change (user, 2026-11-30, 2B346 det 63): only a real change of pattern counts -- a 131 logging the
+   pattern already in effect (every controller re-logs it around midnight) is none, nor is the window's first 131 (what ran
+   before it is unknown); the silence must end before the window end, and no real change may fall inside it (the plan
+   it started with stays in effect throughout) #}
+-- @step pchg mat
+SELECT dev, dn, par FROM (
+  SELECT dev, dn, par, lag(par) OVER (PARTITION BY dev ORDER BY dn) AS prev FROM ev131 WHERE eid = 131)
+WHERE prev IS NOT NULL AND par IS DISTINCT FROM prev
+-- @step lcsw
+SELECT c.dev, c.det, c.kind, first(p.par ORDER BY abs(p.dn // {{ NS5 }} - c.b0), p.dn, p.par) AS pat
+FROM lcc c JOIN win w USING (dev) JOIN pchg p ON p.dev = c.dev AND abs(p.dn // {{ NS5 }} - c.b0) <= {{ tol }}
+WHERE c.kind = 'd' AND c.b1 < w.nb5
+  AND EXISTS (SELECT 1 FROM pchg e WHERE e.dev = c.dev AND abs(e.dn // {{ NS5 }} - c.b1) <= {{ tol }})
+  AND NOT EXISTS (SELECT 1 FROM pchg e WHERE e.dev = c.dev AND e.dn // {{ NS5 }} > c.b0 + {{ tol }} AND e.dn // {{ NS5 }} < c.b1 - {{ tol }})
+GROUP BY c.dev, c.det, c.kind
+{% else %}
 -- @step lcsw
 SELECT c.dev, c.det, c.kind, first(p.par ORDER BY abs(p.dn // {{ NS5 }} - c.b0), p.dn, p.par) AS pat
 FROM lcc c JOIN ev131 p ON p.dev = c.dev AND p.eid = 131 AND abs(p.dn // {{ NS5 }} - c.b0) <= {{ tol }}
 WHERE c.kind = 'd' AND EXISTS (SELECT 1 FROM ev131 e WHERE e.dev = c.dev AND e.eid = 131 AND abs(e.dn // {{ NS5 }} - c.b1) <= {{ tol }})
 GROUP BY c.dev, c.det, c.kind
+{% endif %}
 {% else %}
 -- @step lcsw
 SELECT NULL::INT AS dev, NULL::INT AS det, NULL::VARCHAR AS kind, NULL::INT AS pat WHERE false

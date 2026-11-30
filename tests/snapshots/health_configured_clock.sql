@@ -2332,10 +2332,17 @@ WHERE rk = 1
 hq_ev131 AS (
 SELECT dev, dn, 131 AS eid, par FROM hq_rplan
 ),
+hq_pchg AS MATERIALIZED (
+SELECT dev, dn, par FROM (
+  SELECT dev, dn, par, lag(par) OVER (PARTITION BY dev ORDER BY dn) AS prev FROM hq_ev131 WHERE eid = 131)
+WHERE prev IS NOT NULL AND par IS DISTINCT FROM prev
+),
 hq_lcsw AS (
 SELECT c.dev, c.det, c.kind, first(p.par ORDER BY abs(p.dn // 300000000000 - c.b0), p.dn, p.par) AS pat
-FROM hq_lcc c JOIN hq_ev131 p ON p.dev = c.dev AND p.eid = 131 AND abs(p.dn // 300000000000 - c.b0) <= 1
-WHERE c.kind = 'd' AND EXISTS (SELECT 1 FROM hq_ev131 e WHERE e.dev = c.dev AND e.eid = 131 AND abs(e.dn // 300000000000 - c.b1) <= 1)
+FROM hq_lcc c JOIN hq_win w USING (dev) JOIN hq_pchg p ON p.dev = c.dev AND abs(p.dn // 300000000000 - c.b0) <= 1
+WHERE c.kind = 'd' AND c.b1 < w.nb5
+  AND EXISTS (SELECT 1 FROM hq_pchg e WHERE e.dev = c.dev AND abs(e.dn // 300000000000 - c.b1) <= 1)
+  AND NOT EXISTS (SELECT 1 FROM hq_pchg e WHERE e.dev = c.dev AND e.dn // 300000000000 > c.b0 + 1 AND e.dn // 300000000000 < c.b1 - 1)
 GROUP BY c.dev, c.det, c.kind
 ),
 hq_lcfp AS MATERIALIZED (
