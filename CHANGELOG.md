@@ -2,7 +2,7 @@
 
 ## 2.2.0 - live health tracked per signal, ped history for the sudden stop
 
-Phase, function, lanes, setback and night speed are unchanged, and so is every health rule but two (below). `atspm_detector.live` now tracks every signal on its own.
+Phase, function, lanes, setback and night speed are unchanged, and so is every health rule but four (below). `atspm_detector.live` now tracks every signal on its own.
 
 **Health: no "counts too high" when the phase mates died with the detector**
 
@@ -22,6 +22,20 @@ Phase, function, lanes, setback and night speed are unchanged, and so is every h
   from its ped log, so a store attached with `ped=False` judges as before. The preempt events are used by the health only,
   never by the phase or function model. On one network day (194 signals with preemptions) 7 detectors went from suspect
   to ok and 11 stuck-on periods were removed; nothing was added.
+
+**Health: a quiet detector on the same phase as a proven lane closure is part of that closure**
+
+- A detector that goes quiet on the same phase, at the same time as a proven lane closure (a partner took its
+  traffic), is now reported as part of that closure, not as silent: a stop bar detector behind a closed advance
+  detector no longer needs a partner of its own class. Its text names the closure it belongs to. New option
+  `closure_mates` (on).
+
+**Health: a timing-plan switch needs a real pattern change**
+
+- A detector quiet while a timing plan ran is explained by that plan only when the pattern really changed (to a
+  different pattern) at both the start and the end of the quiet time, and did not change inside it. Controllers re-log
+  the running pattern around midnight, and the end of the window is not a change: neither counts any more. New option
+  `plan_real_change` (on).
 
 **Breaking (`live`)**
 
