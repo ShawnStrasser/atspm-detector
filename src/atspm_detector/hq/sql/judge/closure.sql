@@ -244,14 +244,35 @@ f AS (SELECT * FROM lcfp p WHERE NOT EXISTS (SELECT 1 FROM c WHERE c.dev = p.dev
 SELECT c.* EXCLUDE (a_ns, z_ns) FROM c
 WHERE c.switch OR NOT ({{ '' if LCF['all'] else "c.kind LIKE 'q%' AND " }}{{ bf }} {{ 'AND' if LCF['sides'] == 2 else 'OR' }} {{ af }}){% endset %}
 {% endif %}
--- @step lcres mat
+{% set cm = opt['closure_mates'] %}
+-- @step {{ 'lcres0' if cm else 'lcres' }} mat
 SELECT * FROM (
 WITH a AS ({{ a0 }})
-SELECT a.*, w.s_ns + a.b0 * {{ NS5 }} AS a_ns, least(w.s_ns + a.b1 * {{ NS5 }}, w.e_ns) AS z_ns
+SELECT a.*, w.s_ns + a.b0 * {{ NS5 }} AS a_ns, least(w.s_ns + a.b1 * {{ NS5 }}, w.e_ns) AS z_ns{{ ', NULL::BIGINT AS lead' if cm else '' }}
 FROM a JOIN win w USING (dev)
 WHERE NOT EXISTS (SELECT 1 FROM a o WHERE o.dev = a.dev AND o.det = a.det AND o.kind <> a.kind AND o.switch = a.switch
                   AND {{ 'o.b0 < a.b1 AND o.b1 > a.b0' if q1h else 'o.b0 <= a.b0 AND o.b1 >= a.b1' }}
                   AND (o.b1 - o.b0 > a.b1 - a.b0 OR (o.b1 - o.b0 = a.b1 - a.b0 AND o.kind < a.kind))))
+{% if cm %}
+{# option closure_mates (user, 2026-11-30, 08165 P3: the advance's lane closure proven, the stop bar silent with it and
+   no stop bar on P3 / P8 to take its traffic): a detector of the same phase silent or near zero at the same time as a
+   proven lane closure (not a plan switch) is in that closure, over the time they share; lead = the proven one #}
+-- @step lcres mat
+SELECT * FROM lcres0
+UNION ALL
+SELECT * FROM (
+  SELECT c.dev, c.det, c.kind, r.gq, NULL::DOUBLE AS loss, NULL::DOUBLE AS gain, r.gainers, r.glab,
+         greatest(c.b0, r.b0) AS b0, least(c.b1, r.b1) AS b1, false AS switch, NULL AS pat,
+         w.s_ns + greatest(c.b0, r.b0) * {{ NS5 }} AS a_ns, least(w.s_ns + least(c.b1, r.b1) * {{ NS5 }}, w.e_ns) AS z_ns,
+         r.det::BIGINT AS lead
+  FROM lcres0 r JOIN lcc rc ON rc.dev = r.dev AND rc.det = r.det AND rc.kind = r.kind
+  JOIN lcc c ON c.dev = r.dev AND c.ph = rc.ph AND c.det <> r.det AND c.b0 < r.b1 AND c.b1 > r.b0
+  JOIN win w ON w.dev = r.dev
+  WHERE NOT r.switch
+    AND NOT EXISTS (SELECT 1 FROM lcres0 o WHERE o.dev = c.dev AND o.det = c.det AND o.b0 < r.b1 AND o.b1 > r.b0)
+  QUALIFY row_number() OVER (PARTITION BY c.dev, c.det, r.det, r.b0
+                             ORDER BY least(c.b1, r.b1) - greatest(c.b0, r.b0) DESC, c.kind) = 1)
+{% endif %}
 {# the silence / the count drop are explained when closures cover half of it; note 154n / 154o (mate_drop /
    count_rise): any overlap with a closure explains a run of hours against the phase mates (the closure is its
    near-zero core), and a detector with a timing-plan switch counts by the plan #}

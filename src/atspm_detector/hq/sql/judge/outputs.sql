@@ -124,6 +124,7 @@ SELECT r.dev, r.det, 'closure' AS key, 99 AS ki, CASE WHEN r.switch THEN 'Timing
        CASE WHEN r.switch THEN {{ rng }} || CASE WHEN r.kind = 'd' THEN ': silent' ELSE ': counts low' END
                                || ' while coordination pattern ' || r.pat || ' is in effect'
                                || coalesce('; its traffic moves to ' || r.glab, '')
+            {{ "WHEN r.lead IS NOT NULL THEN " ~ rng ~ " || ': quiet in the lane closure of det ' || r.lead || ' (same phase), its traffic moved to ' || r.glab" if opt['closure_mates'] else '' }}
             ELSE {{ rng }} || format(': ~{:,.0f} of its vehicles moved to ', r.loss) || r.glab END AS txt, r.a_ns AS o
 FROM lcres r
 -- @step lcx mat

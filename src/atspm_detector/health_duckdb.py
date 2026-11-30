@@ -117,7 +117,11 @@ OPTIONS = {"silent_limits": True, "silent_merge": True, "no_recovery_cap": True,
            # 2026-11-24 (user, notes 162 / 163: a detector held ON 19 min behind a train): the time a hold lies inside a
            # preemption (any preempt number, PREEMPT: as the ped health's) does not count as stuck on; the hold is still the
            # detector's (a silence over it is no silence).  A store reads the preemptions from its ped log (none with ped=False)
-           "preempt_holds": True}
+           "preempt_holds": True,
+           # 2026-11-30 (user, 08165 P3): a detector of the same phase silent or near zero with a proven lane closure is
+           # in that closure over the time they share, not a fault (a stop bar has no stop bar on its phase or the paired
+           # phase to take its traffic back) (judge/closure.sql)
+           "closure_mates": True}
 OPTIONS_OFF = {k: (None if k == "lane_pairs" else k == "occ_strict") for k in OPTIONS}   # 1.2.0, time ON not imputed
 NEMA_PAIRS = ((2, 5), (1, 6), (3, 8), (4, 7))
 # option preempt_holds: a preemption runs from its call input on (102) or entry (105) to the first input off (104), max

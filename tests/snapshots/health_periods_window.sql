@@ -2330,7 +2330,7 @@ WHERE e.counted
 UNION ALL
 SELECT dev, det, a * 3600000000000, z * 3600000000000 FROM hq_mhrun WHERE kind = 'drop' AND hours >= 2 AND rgeh >= CAST(15.0 AS DOUBLE)
 ),
-hq_lcres AS MATERIALIZED (
+hq_lcres0 AS MATERIALIZED (
 SELECT * FROM (
 WITH a AS (WITH c AS (SELECT c.*, w.s_ns + c.b0 * 300000000000 AS a_ns, least(w.s_ns + c.b1 * 300000000000, w.e_ns) AS z_ns
            FROM (  SELECT c.dev, c.det, c.kind, r.gq, r.loss, r.gain, r.gainers, r.glab, c.b0, c.b1, s.pat IS NOT NULL AS switch, s.pat
@@ -2340,11 +2340,27 @@ f AS (SELECT * FROM hq_lcfp p WHERE NOT EXISTS (SELECT 1 FROM c WHERE c.dev = p.
                                               AND c.a_ns < p.fz AND c.z_ns > p.fa))
 SELECT c.* EXCLUDE (a_ns, z_ns) FROM c
 WHERE c.switch OR NOT (EXISTS (SELECT 1 FROM f WHERE f.dev = c.dev AND f.det = c.det AND f.fz <= c.a_ns AND (f.fz - 1) // 86400000000000 = c.a_ns // 86400000000000) AND EXISTS (SELECT 1 FROM f WHERE f.dev = c.dev AND f.det = c.det AND f.fa >= c.z_ns AND f.fa // 86400000000000 = (c.z_ns - 1) // 86400000000000)))
-SELECT a.*, w.s_ns + a.b0 * 300000000000 AS a_ns, least(w.s_ns + a.b1 * 300000000000, w.e_ns) AS z_ns
+SELECT a.*, w.s_ns + a.b0 * 300000000000 AS a_ns, least(w.s_ns + a.b1 * 300000000000, w.e_ns) AS z_ns, NULL::BIGINT AS lead
 FROM a JOIN hq_win w USING (dev)
 WHERE NOT EXISTS (SELECT 1 FROM a o WHERE o.dev = a.dev AND o.det = a.det AND o.kind <> a.kind AND o.switch = a.switch
                   AND o.b0 < a.b1 AND o.b1 > a.b0
                   AND (o.b1 - o.b0 > a.b1 - a.b0 OR (o.b1 - o.b0 = a.b1 - a.b0 AND o.kind < a.kind))))
+),
+hq_lcres AS MATERIALIZED (
+SELECT * FROM hq_lcres0
+UNION ALL
+SELECT * FROM (
+  SELECT c.dev, c.det, c.kind, r.gq, NULL::DOUBLE AS loss, NULL::DOUBLE AS gain, r.gainers, r.glab,
+         greatest(c.b0, r.b0) AS b0, least(c.b1, r.b1) AS b1, false AS switch, NULL AS pat,
+         w.s_ns + greatest(c.b0, r.b0) * 300000000000 AS a_ns, least(w.s_ns + least(c.b1, r.b1) * 300000000000, w.e_ns) AS z_ns,
+         r.det::BIGINT AS lead
+  FROM hq_lcres0 r JOIN hq_lcc rc ON rc.dev = r.dev AND rc.det = r.det AND rc.kind = r.kind
+  JOIN hq_lcc c ON c.dev = r.dev AND c.ph = rc.ph AND c.det <> r.det AND c.b0 < r.b1 AND c.b1 > r.b0
+  JOIN hq_win w ON w.dev = r.dev
+  WHERE NOT r.switch
+    AND NOT EXISTS (SELECT 1 FROM hq_lcres0 o WHERE o.dev = c.dev AND o.det = c.det AND o.b0 < r.b1 AND o.b1 > r.b0)
+  QUALIFY row_number() OVER (PARTITION BY c.dev, c.det, r.det, r.b0
+                             ORDER BY least(c.b1, r.b1) - greatest(c.b0, r.b0) DESC, c.kind) = 1)
 ),
 hq_xfc AS MATERIALIZED (
 SELECT x.* EXCLUDE (l0, l1),
@@ -2526,6 +2542,7 @@ SELECT r.dev, r.det, 'closure' AS key, 99 AS ki, CASE WHEN r.switch THEN 'Timing
        CASE WHEN r.switch THEN strftime(make_timestamp((r.a_ns) // 1000), '%a %H:%M') || '-' || strftime(make_timestamp((r.z_ns) // 1000), '%a %H:%M') || CASE WHEN r.kind = 'd' THEN ': silent' ELSE ': counts low' END
                                || ' while coordination pattern ' || r.pat || ' is in effect'
                                || coalesce('; its traffic moves to ' || r.glab, '')
+            WHEN r.lead IS NOT NULL THEN strftime(make_timestamp((r.a_ns) // 1000), '%a %H:%M') || '-' || strftime(make_timestamp((r.z_ns) // 1000), '%a %H:%M') || ': quiet in the lane closure of det ' || r.lead || ' (same phase), its traffic moved to ' || r.glab
             ELSE strftime(make_timestamp((r.a_ns) // 1000), '%a %H:%M') || '-' || strftime(make_timestamp((r.z_ns) // 1000), '%a %H:%M') || format(': ~{:,.0f} of its vehicles moved to ', r.loss) || r.glab END AS txt, r.a_ns AS o
 FROM hq_lcres r
 ),
@@ -5041,7 +5058,7 @@ WHERE e.counted
 UNION ALL
 SELECT dev, det, a * 3600000000000, z * 3600000000000 FROM hq_mhrun WHERE kind = 'drop' AND hours >= 2 AND rgeh >= CAST(15.0 AS DOUBLE)
 ),
-hq_lcres AS MATERIALIZED (
+hq_lcres0 AS MATERIALIZED (
 SELECT * FROM (
 WITH a AS (WITH c AS (SELECT c.*, w.s_ns + c.b0 * 300000000000 AS a_ns, least(w.s_ns + c.b1 * 300000000000, w.e_ns) AS z_ns
            FROM (  SELECT c.dev, c.det, c.kind, r.gq, r.loss, r.gain, r.gainers, r.glab, c.b0, c.b1, s.pat IS NOT NULL AS switch, s.pat
@@ -5051,11 +5068,27 @@ f AS (SELECT * FROM hq_lcfp p WHERE NOT EXISTS (SELECT 1 FROM c WHERE c.dev = p.
                                               AND c.a_ns < p.fz AND c.z_ns > p.fa))
 SELECT c.* EXCLUDE (a_ns, z_ns) FROM c
 WHERE c.switch OR NOT (EXISTS (SELECT 1 FROM f WHERE f.dev = c.dev AND f.det = c.det AND f.fz <= c.a_ns AND (f.fz - 1) // 86400000000000 = c.a_ns // 86400000000000) AND EXISTS (SELECT 1 FROM f WHERE f.dev = c.dev AND f.det = c.det AND f.fa >= c.z_ns AND f.fa // 86400000000000 = (c.z_ns - 1) // 86400000000000)))
-SELECT a.*, w.s_ns + a.b0 * 300000000000 AS a_ns, least(w.s_ns + a.b1 * 300000000000, w.e_ns) AS z_ns
+SELECT a.*, w.s_ns + a.b0 * 300000000000 AS a_ns, least(w.s_ns + a.b1 * 300000000000, w.e_ns) AS z_ns, NULL::BIGINT AS lead
 FROM a JOIN hq_win w USING (dev)
 WHERE NOT EXISTS (SELECT 1 FROM a o WHERE o.dev = a.dev AND o.det = a.det AND o.kind <> a.kind AND o.switch = a.switch
                   AND o.b0 < a.b1 AND o.b1 > a.b0
                   AND (o.b1 - o.b0 > a.b1 - a.b0 OR (o.b1 - o.b0 = a.b1 - a.b0 AND o.kind < a.kind))))
+),
+hq_lcres AS MATERIALIZED (
+SELECT * FROM hq_lcres0
+UNION ALL
+SELECT * FROM (
+  SELECT c.dev, c.det, c.kind, r.gq, NULL::DOUBLE AS loss, NULL::DOUBLE AS gain, r.gainers, r.glab,
+         greatest(c.b0, r.b0) AS b0, least(c.b1, r.b1) AS b1, false AS switch, NULL AS pat,
+         w.s_ns + greatest(c.b0, r.b0) * 300000000000 AS a_ns, least(w.s_ns + least(c.b1, r.b1) * 300000000000, w.e_ns) AS z_ns,
+         r.det::BIGINT AS lead
+  FROM hq_lcres0 r JOIN hq_lcc rc ON rc.dev = r.dev AND rc.det = r.det AND rc.kind = r.kind
+  JOIN hq_lcc c ON c.dev = r.dev AND c.ph = rc.ph AND c.det <> r.det AND c.b0 < r.b1 AND c.b1 > r.b0
+  JOIN hq_win w ON w.dev = r.dev
+  WHERE NOT r.switch
+    AND NOT EXISTS (SELECT 1 FROM hq_lcres0 o WHERE o.dev = c.dev AND o.det = c.det AND o.b0 < r.b1 AND o.b1 > r.b0)
+  QUALIFY row_number() OVER (PARTITION BY c.dev, c.det, r.det, r.b0
+                             ORDER BY least(c.b1, r.b1) - greatest(c.b0, r.b0) DESC, c.kind) = 1)
 ),
 hq_xfc AS MATERIALIZED (
 SELECT x.* EXCLUDE (l0, l1),
@@ -5237,6 +5270,7 @@ SELECT r.dev, r.det, 'closure' AS key, 99 AS ki, CASE WHEN r.switch THEN 'Timing
        CASE WHEN r.switch THEN strftime(make_timestamp((r.a_ns) // 1000), '%a %H:%M') || '-' || strftime(make_timestamp((r.z_ns) // 1000), '%a %H:%M') || CASE WHEN r.kind = 'd' THEN ': silent' ELSE ': counts low' END
                                || ' while coordination pattern ' || r.pat || ' is in effect'
                                || coalesce('; its traffic moves to ' || r.glab, '')
+            WHEN r.lead IS NOT NULL THEN strftime(make_timestamp((r.a_ns) // 1000), '%a %H:%M') || '-' || strftime(make_timestamp((r.z_ns) // 1000), '%a %H:%M') || ': quiet in the lane closure of det ' || r.lead || ' (same phase), its traffic moved to ' || r.glab
             ELSE strftime(make_timestamp((r.a_ns) // 1000), '%a %H:%M') || '-' || strftime(make_timestamp((r.z_ns) // 1000), '%a %H:%M') || format(': ~{:,.0f} of its vehicles moved to ', r.loss) || r.glab END AS txt, r.a_ns AS o
 FROM hq_lcres r
 ),
