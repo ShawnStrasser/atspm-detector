@@ -37,6 +37,15 @@ Phase, function, lanes, setback and night speed are unchanged, and so is every h
   the running pattern around midnight, and the end of the window is not a change: neither counts any more. New option
   `plan_real_change` (on).
 
+**Ped health: judge buttons only by their saved movement (off, under review)**
+
+- New ped option `saved_only` (off). With a saved configuration (`config=`), a button's phase or ped overlap comes
+  from it only, never from the window's presses. A button with no saved movement is not judged on its walks (no
+  "never calls a walk") and gets the config note "no saved setting". Its other checks (stuck on, machine-regular
+  presses, sudden stop) run as before; a stuck-on or long hold of a button with no saved phase says its walks are
+  not counted, instead of a walk count. The configuration table then needs the column `no_call` (the saved answer is
+  that the button calls nothing: it is judged as before). Off, nothing changes.
+
 **Breaking (`live`)**
 
 - Each signal's bins are written by the run its own events reach them, and its whole-day check runs at the first run its own events pass

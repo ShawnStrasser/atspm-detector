@@ -101,3 +101,28 @@ def test_predict_loads_no_flash():
     assert kept == [120, 2 * h + 60]
     assert con.execute("SELECT DeviceId, dev FROM devmap").fetchall() == [("A", 1)]
     assert con.execute("SELECT DISTINCT dev FROM evd").fetchall() == [(1,)]
+
+
+def test_saved_only_never_guesses_a_button_movement():
+    """saved_only: a button the saved configuration has no movement for is not judged on its walks (a config note
+    instead of never calls a walk); a saved movement is used as it is"""
+    con = _con(_ped_log())
+    con.execute("CREATE TABLE cfg (DeviceId VARCHAR, Detector INT, phase INT, function VARCHAR, in_recall BOOLEAN, no_call BOOLEAN)")
+    con.execute("INSERT INTO cfg VALUES ('S', 9, 2, 'Ped', false, false)")      # a row for another button only
+    import atspm_detector.ped_health_duckdb as ph
+    real = ph.without_flash
+    try:
+        ph.without_flash = lambda con, E, name="x": E
+        guessed = ped_health(con, config="cfg").set_index("Input")
+        unsaved = ped_health(con, config="cfg", options={"saved_only": True}).set_index("Input")
+        con.execute("INSERT INTO cfg VALUES ('S', 6, NULL, 'Ped', false, true)")  # saved: it calls nothing
+        nocall = ped_health(con, config="cfg", options={"saved_only": True}).set_index("Input")
+        con.execute("UPDATE cfg SET phase = 6, no_call = false WHERE Detector = 6")
+        saved = ped_health(con, config="cfg", options={"saved_only": True}).set_index("Input")
+    finally:
+        ph.without_flash = real
+    assert guessed.loc[6, "status"] == "config_issue"
+    assert unsaved.loc[6, "status"] == "ok" and "no saved setting" in unsaved.loc[6, "config"]
+    assert pd.isna(unsaved.loc[6, "Phase"])
+    assert nocall.loc[6, "status"] == "config_issue" and "no saved setting" not in nocall.loc[6, "config"]
+    assert saved.loc[6, "Phase"] == 6 and "no saved setting" not in saved.loc[6, "config"]

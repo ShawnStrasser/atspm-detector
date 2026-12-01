@@ -101,6 +101,9 @@ lost too and the walk starts at the 22 / 23 itself: lost data never reads as a c
 hole, or a log without any ped overlap walk, never makes a finding: see stuck on, never calls, call dropped), late_call
 (see call dropped), stop_test (sudden stop), walks_no_press (walks without presses; user review 2026-11-03), walks_bad (a long run of them is bad, ped_stop.NP_BAD_H; off: suspect however long), sustained_press (sustained pressing).
 hold_join (stuck-on periods of an input at most 60 s apart are one hold: same inputs flagged, one period, its full length; the presses between them stay in every count).
+saved_only (off, under review 2026-11-30): with a saved configuration, a button's movement comes from it only; a button with no
+saved movement is not judged on its walks (no "never calls a walk") and gets the config note "no saved setting". The
+configuration then needs the column no_call (true: the saved answer is that the button calls nothing; it is judged as before).
 The SQL lives in Jinja templates: hq/sql/ped/judge.sql (the steps pq_*), hq/sql/ped/windows.sql (the windows).
 """
 from __future__ import annotations
@@ -143,7 +146,10 @@ OPT = {"regular_bad": True, "config_issue": True, "preempt_wait": True, "stuck_2
        "stop_simple_cap": False,
        # 2.1.0 (approved in the review of 2026-11-12): a sudden stop is judged against the button's own earlier weeks and only while
        # it is still silent (ped_stop.history_stop_sql): of 241 stops the window test flagged in six weeks, 192 had ended by themselves
-       "stop_history": True}
+       "stop_history": True,
+       # 2026-11-30 (off, under review): with a saved configuration, a button's movement comes from it only, never from the
+       # window's presses; a button with no saved movement is not judged on its walks and gets a config note instead
+       "saved_only": False}
 # a preemption (user review 2026-10-29): from 102 / 105 to the first 104 / 110 / 111 of its number after it (Sep 2026:
 # 111 missing after 1,676 of 2,425 entries, the 104 is there); none logged: still on, at most 6 h; recovery 120 s as
 # the atspm package's phase-wait check (preempt_recovery_seconds)
@@ -229,15 +235,29 @@ def _ts(x):
     return pd.to_datetime((pd.Series(x, dtype="float64") * 1000).round().astype("int64"), unit="ms")
 
 
-def _reason(kind, g, registers, presence, opt=OPT, pre_any=True, stuck=False):
+def _unknown_walks(r, opt) -> str | None:
+    """option saved_only: why an input's walks cannot be counted (it has no saved phase), or None"""
+    if not opt.get("saved_only") or pd.notna(r.ph):
+        return None
+    if pd.notna(r.ov):
+        return f"it serves ped overlap {int(r.ov)}"
+    if bool(getattr(r, "cfg_recall", False)):
+        return "ped recall, so the saved configuration has no phase for it"
+    return "the saved configuration has no phase for it"
+
+
+def _reason(kind, g, registers, presence, opt=OPT, pre_any=True, stuck=False, unknown=None):
     """plain words for one check's findings of one input (g: its rows).  pre_any: the log holds a preempt event of
     some signal (none: that part of the check could not run).  stuck: the input has a stuck-on finding (a sudden stop
-    whose last button event is an ON is then that stuck ON, not lost data)."""
+    whose last button event is an ON is then that stuck ON, not lost data).  unknown (option saved_only): why the input's
+    walks cannot be counted (no saved phase), told in place of a walk count."""
     if kind == "stuck on":
         r = g.loc[g.held.idxmax()]
         before = bool(r.before)     # a numpy bool when only stuck rows came: "is True" would drop the "at least"
         end = (" (already ON when the log starts)" if before else "") + (" (still ON when the log ends)" if r.other else "")
         w = f"{int(r.n)} walk" + "s" * (int(r.n) != 1)
+        if unknown:
+            return f"stuck ON: held {'at least ' if before else ''}{_dur(r.held)}{end} (walks not counted: {unknown})"
         lim = "limit 10 min for a presence input" if presence else \
             "limit 5 min, 3 walks, or 3 min through 2 walks" if opt["stuck_2walks"] else "limit 5 min or 3 walks"
         every = ", the phase walking every cycle from then" if r.other or before else ""
@@ -253,6 +273,8 @@ def _reason(kind, g, registers, presence, opt=OPT, pre_any=True, stuck=False):
                 f"ever followed{cfg}")
     if kind == "long hold":
         r = g.loc[g.held.idxmax()]
+        if unknown:
+            return f"held ON {r.held:.0f} s (suspect at 150-179 s; 180 s is bad; walks not counted: {unknown})"
         return f"held ON {r.held:.0f} s through {int(r.n)} walks (suspect at 150-179 s; 180 s is bad)"
     if kind == "walks without presses":
         r = g.loc[g.walk_h.astype(float).idxmax()]
@@ -344,8 +366,13 @@ def _config(inp, mirror, joint, recall, stuck, notes=None, nov=None, waits=None,
             add((dev, ch), f"never calls a walk not checked: pressed {int(g.n.sum()):,} times on {len(g)} "
                            f"day{'s' * (len(g) > 1)} without a ped call, but the log holds no ped overlap walk "
                            f"events, so a button served by a ped overlap cannot be told apart")
+    unsaved = set(zip(inp.dev[inp.unsaved], inp.ch[inp.unsaved])) if "unsaved" in inp else set()
+    for k in unsaved:
+        add(k, "no saved setting: the saved configuration has no movement for this button, so its walks are not checked")
+    blind = {(r.dev, r.ch) for r in inp.itertuples(index=False) if _unknown_walks(r, opt)}
     for k in no_walks:
-        add(k, "possible configuration issue: stuck ON through 0 walks, no walk comes from this input")
+        if k not in blind:
+            add(k, "possible configuration issue: stuck ON through 0 walks, no walk comes from this input")
     rec = set(map(tuple, recall[["dev", "ph"]].itertuples(index=False)))
     if rec_nop is not None:     # walks without presses with no sign of a failed button (walks_need_on): recall, inferred
         what = {(r.dev, r.ch): (f"P{int(r.ph)}" if pd.notna(r.ph) else f"ped overlap {int(r.ov)}" if pd.notna(r.ov) else "its phase", r.ph)
@@ -417,7 +444,7 @@ def judge_log(con, log: str, start=None, end=None, periods: bool = False, max_ev
     sig = con.execute(f"SELECT dev, n FROM {PREFIX}wall ORDER BY dev").fetchall()
     groups = _run.groups(sig, max_events)
     steps = _steps(events_table, opt, carry is not None, store, history, config)
-    keep = {"inp": "dev, ch, presses, registers, type, ph, ph2, ov, cfg_recall", "mirror": "*", "joint": "*", "recall": "*",
+    keep = {"inp": "dev, ch, presses, registers, type, ph, ph2, ov, cfg_recall, unsaved", "mirror": "*", "joint": "*", "recall": "*",
             "prelog": "*", "ovlog": "*", **{f: "*" for f in _findings(opt)}}
     parts = []
     try:
@@ -480,7 +507,7 @@ def _assemble(T: dict, devs: pd.DataFrame, periods: bool, opt: dict = OPT):
     # a button silent through the whole window has no presses to make an input row from: its stop against its own weeks
     # (stop_history) still names it
     gone = fnd.loc[fnd.quiet_h.notna(), ["dev", "ch"]].drop_duplicates().merge(inp[["dev", "ch"]], how="left", indicator=True)
-    gone = gone.loc[gone._merge == "left_only", ["dev", "ch"]].assign(presses=0, registers=False, type="unknown", cfg_recall=False)
+    gone = gone.loc[gone._merge == "left_only", ["dev", "ch"]].assign(presses=0, registers=False, type="unknown", cfg_recall=False, unsaved=False)
     if len(gone):
         inp = pd.concat([inp, gone], ignore_index=True)
     if opt.get("hold_join"):
@@ -517,7 +544,8 @@ def _assemble(T: dict, devs: pd.DataFrame, periods: bool, opt: dict = OPT):
         g = by.get((r.dev, r.ch))
         if g is not None:
             status = "bad" if g.bad.any() else "config_issue" if g.cfg.all() else "suspect"
-            reason = "; ".join(_reason(k, g[g.kind == k], r.registers, r.type == "presence", opt, pre_any, (g.kind == "stuck on").any())
+            unknown = _unknown_walks(r, opt)
+            reason = "; ".join(_reason(k, g[g.kind == k], r.registers, r.type == "presence", opt, pre_any, (g.kind == "stuck on").any(), unknown)
                                for k in
                                ("stuck on", "long hold", "machine-regular presses", "never calls a walk", "sudden stop", "walks without presses", "sustained pressing")
                                if (g.kind == k).any())
