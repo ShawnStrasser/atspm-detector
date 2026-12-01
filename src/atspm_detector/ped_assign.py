@@ -89,6 +89,14 @@ RECALL_MIN_WALKS = 5
 EV_CALL1 = 0.05
 EV_COV1 = 0.5
 WEIGHTS = Path(__file__).resolve().parent / "weights" / "ped_assign"
+# option overlap_by_walks (OPT; on since 2026-11-30): a button the model leaves with no movement calls a ped
+# overlap when its presses made while the overlap is idle are almost always followed by its walk (free_nowalk), far more
+# often than at a random moment (1 - walk_base).  The model misses such a button when the overlap walks most cycles:
+# served_lift = ln(served / walk_base) is then capped near ln(1 / walk_base) (0.64 at 2B419's overlap 17) while a
+# phase that walks by chance after its presses has no such cap, so margin_served / rank_served favour the phase.
+OV_FREE_MIN = LOW_SUPPORT   # idle presses needed
+OV_MIN_IDLE = 0.2           # a random moment is followed by no walk at least this often (else nothing to beat)
+OV_NOWALK_RATIO = 0.1       # the button's idle presses go unserved at most this share of the random rate
 
 
 def _steps(E: str, start=None, end=None) -> list:
@@ -140,6 +148,18 @@ def _thin(C: pd.DataFrame) -> pd.Series:
     return few & ((C.walk_nocall >= RECALL_SHARE) | (C.n_calls == 0)) & ~_own_calls(C)
 
 
+def _walk_rule(C: pd.DataFrame) -> pd.Series:
+    """True: an overlap candidate of a button the model leaves with no movement (>= LOW_SUPPORT presses, no ped recall
+    row) whose idle presses bring the overlap's walk far more surely than a random moment does (option
+    overlap_by_walks).  Behaviour only: no number is read."""
+    idle = 1 - C.walk_base
+    ok = ((C.kind == "overlap") & ~C.gated & (C.n_press >= LOW_SUPPORT) & (C.free_n >= OV_FREE_MIN)
+          & (idle >= OV_MIN_IDLE) & (C.free_nowalk <= OV_NOWALK_RATIO * idle))
+    key = [C.DeviceId, C.Input]
+    free = ~C.pred.groupby(key).transform("any") & ~C.gated.groupby(key).transform("any")
+    return (ok & free).astype(bool)
+
+
 def _untied(g: pd.DataFrame):
     """the first row of g (sorted by p, best first), None when the next row ties it: no number may break a tie"""
     if g.empty or (len(g) > 1 and g.p.iloc[0] == g.p.iloc[1]):
@@ -152,11 +172,14 @@ def _manifest(model_dir: Path) -> dict:
 
 
 def ped_assignments(con, events_table: str = "events", start=None, end=None, threshold: float | None = None,
-                    return_candidates: bool = False, model_dir=None):
+                    return_candidates: bool = False, model_dir=None, options: dict | None = None):
     """Phases and ped overlaps called by every ped input with presses in `events_table` (see the module docstring for
     the columns).  An input at a signal whose window holds no ped call / walk / ped overlap walk has no candidate:
     no_movement True, confidence 1, top_movement None.  threshold: decision probability (default: the manifest's,
-    0.5); the ped recall rule (_gated) comes first."""
+    0.5); the ped recall rule (_gated) comes first.  options: ped_health_duckdb.OPT overrides (overlap_by_walks:
+    _walk_rule picks an overlap for a button the model leaves with none; candidate column walk_rule)."""
+    from .ped_health_duckdb import OPT
+    by_walks = {**OPT, **(options or {})}["overlap_by_walks"]
     model_dir = Path(model_dir) if model_dir is not None else WEIGHTS
     man = _manifest(model_dir)
     thr = float(man["threshold"] if threshold is None else threshold)
@@ -177,6 +200,8 @@ def ped_assignments(con, events_table: str = "events", start=None, end=None, thr
         C["p"] = model.predict_by(X, C.DeviceId.astype(str).to_numpy())
         C.loc[C.gated, "p"] = np.nan
     C["pred"] = C.p >= thr
+    C["walk_rule"] = _walk_rule(C) if by_walks and len(C) else False
+    C["pred"] = C.pred | C.walk_rule
     C["label"] = np.where(C.kind == "phase", "ph", "ovl") + C.movement.astype(str)
     C["sure"] = np.maximum(C.p, 1 - C.p)
     groups = dict(iter(C.groupby(["DeviceId", "Input"], sort=False))) if len(C) else {}
@@ -207,15 +232,18 @@ NO_MOVEMENT_NOTE = ("its presses call no phase or ped overlap in the log (check 
                     "call overlap setting)")
 NO_MOVEMENT_REASON = "no ped movement: its presses call no phase or ped overlap in the log (configuration)"
 RECALL_NOTE = "ped in recall"
+WALK_RULE_NOTE = ("ped overlap from walk timing: its presses bring this overlap's walk far more surely than a random "
+                  "moment, which the model misses when the overlap walks most cycles")
 THIN_NOTE = "a phase here walked too few times in this window to tell whether it is in ped recall"
 NOT_CHECKED_NOTE = ("ped movement not checked: its presses call no phase, but the log holds no ped overlap walk "
                     "events, so a button served by a ped overlap cannot be told apart")
 
 
-def _assigned(con, events_table, start, end, threshold=None, model_dir=None) -> tuple:
+def _assigned(con, events_table, start, end, threshold=None, model_dir=None, options=None) -> tuple:
     """(ped_assignments, candidates, overlap_seen) for one window.  overlap_seen: some signal with presses logs a ped
     overlap walk (67) in the window (an overlap is a candidate only then; ped_health's `ovlog` step reads the same)."""
-    a, C = ped_assignments(con, events_table, start, end, threshold, return_candidates=True, model_dir=model_dir)
+    a, C = ped_assignments(con, events_table, start, end, threshold, return_candidates=True, model_dir=model_dir,
+                           options=options)
     return a, C, bool(len(C) and (C.kind == "overlap").any())
 
 
@@ -237,7 +265,8 @@ def add_assignments(con, inputs: pd.DataFrame, events_table: str = "events", sta
     options: ped_health_duckdb.OPT overrides; assigned: _assigned() of this window, when already computed."""
     from .ped_health_duckdb import OPT
     opt = {**OPT, **(options or {})}
-    a, _, overlap_seen = assigned if assigned is not None else _assigned(con, events_table, start, end)
+    a, _, overlap_seen = (assigned if assigned is not None
+                          else _assigned(con, events_table, start, end, options=options))
     checked = _checked(overlap_seen, options)
     a = a[["DeviceId", "Input", "Phases", "Overlaps", "confidence", "no_movement", "in_recall", "low_support"]].rename(
         columns={"confidence": "assign_confidence"})
@@ -288,7 +317,7 @@ def ped_detectors(con, events_table: str = "events", start=None, end=None, healt
     from .pipeline import EXTRA_COLS, OUT_COLS
     cols = OUT_COLS + EXTRA_COLS
     events_table = without_flash(con, events_table, "pd_noflash")   # no data from a signal in flash (flash.py)
-    assigned = _assigned(con, events_table, start, end, threshold, model_dir)
+    assigned = _assigned(con, events_table, start, end, threshold, model_dir, options)
     a, C, overlap_seen = assigned
     if a.empty:
         return _ped_frame(pd.DataFrame(columns=cols), cols)
@@ -300,7 +329,7 @@ def ped_detectors(con, events_table: str = "events", start=None, end=None, healt
     span = con.execute(_plan.steps(_render.render("ped/span.sql", E=events_table, start=start, end=end,
                                                   CODES=CODES))[0][1]).fetchall()
     span = dict(span)
-    C = C.assign(label=np.where(C.kind == "phase", "Ped", "Ped_Overlap"), pick=C.p >= thr)
+    C = C.assign(label=np.where(C.kind == "phase", "Ped", "Ped_Overlap"), pick=(C.p >= thr) | C.walk_rule)
     groups = dict(iter(C.groupby(["DeviceId", "Input"], sort=False))) if len(C) else {}
     none = C.iloc[:0]
     rows = []
@@ -335,13 +364,17 @@ def ped_detectors(con, events_table: str = "events", start=None, end=None, healt
             alt = rest[rest.kind == r.kind]
             nxt = _untied(alt)
             low = r.p < 0.5
+            if r.walk_rule and r.p < thr:      # the rule's answer, not the model's: always reviewed
+                st, rs, low = f"ok; {WALK_RULE_NOTE} (movement probability {r.p:.2f})", "overlap from walk timing", True
+            else:
+                st = "ok; low confidence: movement probability below 0.5" if low else "ok"
+                rs = "low confidence phase" if low else ""
             rows.append({**base, "phase_pred": int(r.movement), "phase_prob": float(r.p),
                          "phase_2nd": None if nxt is None else int(nxt.movement),
                          "phase_2nd_prob": float(alt.p.iloc[0]) if len(alt) else np.nan,
                          "function_pred": r.label, "function_prob": 1.0, "phase_guess": int(r.movement),
                          "phase_guess_prob": float(r.p), "function_guess": r.label,
-                         "status": "ok; low confidence: movement probability below 0.5" if low else "ok",
-                         "review_flag": bool(low), "review_reason": "low confidence phase" if low else ""})
+                         "status": st, "review_flag": bool(low), "review_reason": rs})
     out = pd.DataFrame(rows).reindex(columns=cols)
     out["phase_margin"] = out.phase_prob - out.phase_2nd_prob.fillna(0)
     if health:

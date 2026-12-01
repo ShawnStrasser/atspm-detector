@@ -101,9 +101,10 @@ lost too and the walk starts at the 22 / 23 itself: lost data never reads as a c
 hole, or a log without any ped overlap walk, never makes a finding: see stuck on, never calls, call dropped), late_call
 (see call dropped), stop_test (sudden stop), walks_no_press (walks without presses; user review 2026-11-03), walks_bad (a long run of them is bad, ped_stop.NP_BAD_H; off: suspect however long), sustained_press (sustained pressing).
 hold_join (stuck-on periods of an input at most 60 s apart are one hold: same inputs flagged, one period, its full length; the presses between them stay in every count).
-saved_only (off, under review 2026-11-30): with a saved configuration, a button's movement comes from it only; a button with no
+saved_only (on, user ruling 2026-11-30): with a saved configuration, a button's movement comes from it only; a button with no
 saved movement is not judged on its walks (no "never calls a walk") and gets the config note "no saved setting". The
-configuration then needs the column no_call (true: the saved answer is that the button calls nothing; it is judged as before).
+configuration's optional column no_call (true: the saved answer is that the button calls nothing) keeps such a button judged
+as before; without it, no button is saved as calling nothing.
 The SQL lives in Jinja templates: hq/sql/ped/judge.sql (the steps pq_*), hq/sql/ped/windows.sql (the windows).
 """
 from __future__ import annotations
@@ -147,9 +148,12 @@ OPT = {"regular_bad": True, "config_issue": True, "preempt_wait": True, "stuck_2
        # 2.1.0 (approved in the review of 2026-11-12): a sudden stop is judged against the button's own earlier weeks and only while
        # it is still silent (ped_stop.history_stop_sql): of 241 stops the window test flagged in six weeks, 192 had ended by themselves
        "stop_history": True,
-       # 2026-11-30 (off, under review): with a saved configuration, a button's movement comes from it only, never from the
+       # 2026-11-30 (on, user ruling): with a saved configuration, a button's movement comes from it only, never from the
        # window's presses; a button with no saved movement is not judged on its walks and gets a config note instead
-       "saved_only": False}
+       "saved_only": True,
+       # 2026-11-30 (on: 1 button in the network, 2B419 input 9, checked by hand): a button the movement model leaves with no movement calls a ped overlap whose
+       # walk its idle presses bring far more surely than a random moment (ped_assign._walk_rule; e.g. 2B419 input 9)
+       "overlap_by_walks": True}
 # a preemption (user review 2026-10-29): from 102 / 105 to the first 104 / 110 / 111 of its number after it (Sep 2026:
 # 111 missing after 1,676 of 2,425 entries, the 104 is there); none logged: still on, at most 6 h; recovery 120 s as
 # the atspm package's phase-wait check (preempt_recovery_seconds)
@@ -437,12 +441,17 @@ def judge_log(con, log: str, start=None, end=None, periods: bool = False, max_ev
         log = without_flash(con, log, "ph_noflash")
     events_table = log
     opt = {**OPT, **(options or {})}
+    opt["saved_only"] = bool(opt["saved_only"] and config)      # it needs a saved configuration to act on
     history = history if history and opt.get("stop_history") else None
     wall = _plan.steps(_render.render("ped/windows.sql", E=events_table, start=start, end=end, CODES=CODES, carry=carry is not None,
                                       hist=history[0] if history else None))[0][1]
     con.execute(f"CREATE OR REPLACE TEMP TABLE {PREFIX}wall AS {wall}")
     sig = con.execute(f"SELECT dev, n FROM {PREFIX}wall ORDER BY dev").fetchall()
     groups = _run.groups(sig, max_events)
+    if config and "no_call" not in {r[0].lower() for r in con.execute(f"DESCRIBE {config}").fetchall()}:
+        # a saved configuration without no_call (written before it existed): no button is saved as calling nothing
+        con.execute(f"CREATE OR REPLACE TEMP VIEW {PREFIX}cfg_nocall AS SELECT *, false AS no_call FROM {config}")
+        config = f"{PREFIX}cfg_nocall"
     steps = _steps(events_table, opt, carry is not None, store, history, config)
     keep = {"inp": "dev, ch, presses, registers, type, ph, ph2, ov, cfg_recall, unsaved", "mirror": "*", "joint": "*", "recall": "*",
             "prelog": "*", "ovlog": "*", **{f: "*" for f in _findings(opt)}}

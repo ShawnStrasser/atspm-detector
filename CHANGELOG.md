@@ -2,7 +2,7 @@
 
 ## 2.2.0 - live health tracked per signal, ped history for the sudden stop
 
-Phase, function, lanes, setback and night speed are unchanged, and so is every health rule but four (below). `atspm_detector.live` now tracks every signal on its own.
+Phase, function, lanes, setback and night speed are unchanged, and so is every health rule but six (below). `atspm_detector.live` now tracks every signal on its own.
 
 **Health: no "counts too high" when the phase mates died with the detector**
 
@@ -37,14 +37,25 @@ Phase, function, lanes, setback and night speed are unchanged, and so is every h
   the running pattern around midnight, and the end of the window is not a change: neither counts any more. New option
   `plan_real_change` (on).
 
-**Ped health: judge buttons only by their saved movement (off, under review)**
+**Ped health: a button is judged by its saved movement only**
 
-- New ped option `saved_only` (off). With a saved configuration (`config=`), a button's phase or ped overlap comes
-  from it only, never from the window's presses. A button with no saved movement is not judged on its walks (no
-  "never calls a walk") and gets the config note "no saved setting". Its other checks (stuck on, machine-regular
-  presses, sudden stop) run as before; a stuck-on or long hold of a button with no saved phase says its walks are
-  not counted, instead of a walk count. The configuration table then needs the column `no_call` (the saved answer is
-  that the button calls nothing: it is judged as before). Off, nothing changes.
+- New ped option `saved_only` (on). With a saved configuration (`config=`), a button's phase or ped overlap comes
+  from it only, never from the window's presses, so it is the same every day until the configuration is updated. A
+  button with no saved movement is not judged on its walks (no "never calls a walk") and gets the config note
+  "no saved setting"; its other checks (stuck on, machine-regular presses, sudden stop) run as before, and a stuck-on
+  or long hold of a button with no saved phase says its walks are not counted instead of giving a walk count. The
+  configuration's optional column `no_call` (the saved answer is that the button calls nothing) keeps such a button
+  judged as before. Without a saved configuration nothing changes.
+
+**Ped movement: an overlap that walks nearly every cycle can still be found**
+
+- New option `overlap_by_walks` (on). The movement model scores how much more often a walk follows a press than a
+  random moment; for a ped overlap that walks after half of all moments that score has a low ceiling, so a phase whose
+  walk followed by chance could win and the button got no movement (2B419 input 9: overlap 17 walks within 120 s of 52 %
+  of random moments). A button the model leaves with no movement (10+ presses, not in ped recall) now calls the ped
+  overlap whose walk follows its presses made while that overlap is idle far more surely than random moments (they go
+  without a walk within 120 s at most 0.1 times as often, and random moments at least 20 % of the time). Its status
+  says so and it is flagged for review. On the 7 days to 2026-11-29 it changed 1 button in the network.
 
 **Breaking (`live`)**
 

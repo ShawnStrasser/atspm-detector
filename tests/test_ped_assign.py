@@ -169,3 +169,28 @@ def test_ped_detectors_schema():
     assert few.status.str.startswith("not enough data").all() and few.phase_pred.isna().all()
     assert few.phase_guess.notna().all()
     assert ped_detectors(_con([(t, 1, 2) for t in range(10)])).empty
+
+
+def test_overlap_by_walks():
+    """option overlap_by_walks (on by default): a button the model leaves with no movement calls the ped overlap whose
+    walk its idle presses bring far more surely than a random moment; the rule never touches a button with an answer"""
+    from atspm_detector.ped_assign import WALK_RULE_NOTE, _walk_rule
+    on = {"overlap_by_walks": True}
+    # the model's answer stripped (threshold above 1): only the rule can answer
+    off = ped_assignments(_con(_log()), threshold=1.01, options={"overlap_by_walks": False}).set_index("Input")
+    assert off.no_movement.all()
+    a = ped_assignments(_con(_log()), threshold=1.01, options=on).set_index("Input")
+    assert a.loc[9, "Overlaps"] == [10] and not a.loc[9, "no_movement"]
+    assert a.drop(index=9).no_movement.all()            # phase buttons and the dead input 3: no overlap from the rule
+    d = ped_detectors(_con(_log()), threshold=1.01, options=on, health=False).set_index("Detector")
+    assert (d.loc[9, "phase_pred"], d.loc[9, "function_pred"]) == (10, "Ped_Overlap")
+    assert WALK_RULE_NOTE in d.loc[9, "status"] and d.loc[9, "review_flag"]
+    # default threshold: same answers with the option on or off
+    pd.testing.assert_frame_equal(ped_assignments(_con(_log())), ped_assignments(_con(_log()), options=on))
+    # 2B419 (Nov 2026), input 9 on overlap 17: the overlap walks after 52 % of random moments, the model says 0.17;
+    # its idle presses went unserved 1.3 % of the time (random: 48 %), the other buttons' 27-54 %
+    C = pd.DataFrame({"DeviceId": "S", "Input": [9, 9, 2, 4], "kind": ["overlap", "phase", "overlap", "overlap"],
+                      "n_press": [244, 244, 370, 805], "free_n": [233, 234, 354, 761],
+                      "free_nowalk": [0.0129, 0.74, 0.42, 0.27], "walk_base": [0.522, 0.049, 0.522, 0.522],
+                      "gated": False, "pred": [False, False, False, True]})
+    assert _walk_rule(C).tolist() == [True, False, False, False]

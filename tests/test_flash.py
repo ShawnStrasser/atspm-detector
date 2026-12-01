@@ -113,7 +113,7 @@ def test_saved_only_never_guesses_a_button_movement():
     real = ph.without_flash
     try:
         ph.without_flash = lambda con, E, name="x": E
-        guessed = ped_health(con, config="cfg").set_index("Input")
+        guessed = ped_health(con, config="cfg", options={"saved_only": False}).set_index("Input")
         unsaved = ped_health(con, config="cfg", options={"saved_only": True}).set_index("Input")
         con.execute("INSERT INTO cfg VALUES ('S', 6, NULL, 'Ped', false, true)")  # saved: it calls nothing
         nocall = ped_health(con, config="cfg", options={"saved_only": True}).set_index("Input")
