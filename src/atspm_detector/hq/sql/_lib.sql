@@ -6,6 +6,25 @@
 {% macro nn(x) %}(CASE WHEN isnan(({{ x }})::DOUBLE) THEN NULL ELSE ({{ x }})::DOUBLE END){% endmacro %}
 {# the time ON a detector's quiet bin is judged on: time of unknown state counts too (note 154q, _qocc) #}
 {% macro qocc(a='') %}({{ a }}occ + {{ a }}unk){% endmacro %}
+{# option drop_to_last_count (2026-12-03): the times [a, z) (ns) of src (dev, det, a, z) run back to the end of the
+   detector's last 5-min bin with an actuation before a and on to the start of its first after z (else the window start /
+   end).  A bin with an ON, >= 1 s of known time ON (a hold is no zero count) or none of the signal's events (a logging
+   gap: no data, not zero counts) stops it; unknown-state time does not (05046 det 5 after the 12/1 outage: an ON left
+   open over the gap, unknown for the rest of the window, no actuation) -> dev, det, a, z, a2, z2 #}
+{% macro stretch(src) %}
+SELECT * FROM (
+WITH p AS (SELECT DISTINCT p.dev, p.det, p.a, p.z, CASE WHEN p.a > w.s_ns THEN (p.a - 1 - w.s_ns) // {{ NS5 }} ELSE -1 END AS ka, (p.z - w.s_ns) // {{ NS5 }} AS kz,
+                  w.s_ns, w.e_ns
+           FROM ({{ src }}) p JOIN win w USING (dev) WHERE p.z > p.a),
+s AS (SELECT g.dev, g.det, g.b FROM g5 g SEMI JOIN (SELECT DISTINCT dev, det FROM p) d USING (dev, det)
+      WHERE NOT g.cov OR g.n > 0 OR g.occ >= 1)
+SELECT p.dev, p.det, p.a, p.z,
+       least(p.a, p.s_ns + coalesce(max(s.b) FILTER (s.b <= p.ka) + 1, 0) * {{ NS5 }}) AS a2,
+       CASE WHEN p.z >= p.e_ns THEN p.z
+            ELSE greatest(p.z, least(coalesce(p.s_ns + min(s.b) FILTER (s.b >= p.kz) * {{ NS5 }}, p.e_ns), p.e_ns)) END AS z2
+FROM p LEFT JOIN s ON s.dev = p.dev AND s.det = p.det
+GROUP BY p.dev, p.det, p.a, p.z, p.ka, p.kz, p.s_ns, p.e_ns)
+{% endmacro %}
 {# rows of src (dev, s, f: ns from the origin, s <= f; and the columns cols) split at the 5-min bins: cols, b (INT), t
    (its ns in the bin).  Integers: the parts of a time add up to it exactly (design 3.2).  clamp: f may be the window
    end itself (finalize), whose bin does not exist; the extractor's times all lie before it. #}

@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+**Health: a count drop can run from the last count to the next (option, off)**
+
+- New option `drop_to_last_count` (off until reviewed): a "counts dropped" period of the hour-by-hour checks starts at the
+  detector's last actuation before it and ends at its next one, or at the window's edge, when nothing came in between; a
+  hold or a stretch with no signal data stops it. Only the period's times move. 05046 det 4 and 5 sent nothing from
+  12/1 22:55, but the drop was reported only for the busy hours of 12/2.
+
 ## 2.2.0 - live health tracked per signal, ped history for the sudden stop
 
 Phase, function, lanes, setback and night speed are unchanged, and so is every health rule but six (below). `atspm_detector.live` now tracks every signal on its own.

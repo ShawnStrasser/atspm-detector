@@ -53,16 +53,25 @@ FROM efl e GROUP BY e.dev, e.det
 {% if opt['phase_drop'] %}{# note 154b: the whole phase fell together (t0 / t1: silent_merge's; without it this fails, as before) #}
 {% set silent %}CASE WHEN x.ph_lock THEN 'logs the same count as ' || (x.lk_n - 1) || ' other detectors on P' || trunc(x.ph)::BIGINT || ' every hour ' || {{ t0 }} || '-' || {{ t1 }} || format(' (~{:,.0f} an hour each): the inputs no longer see vehicles and log the same pulses (detector card in fail-safe, or a call placed on them)', x.lk_md) WHEN x.ph_drop THEN 'whole phase dropped ' || {{ t0 }} || '-' || {{ t1 }} || format(': {:,.0f} actuations where ~{:,.0f} expected; ', x.ph_obs, x.ph_exp) || x.ph_k || ' of ' || x.ph_m || ' detectors on P' || trunc(x.ph)::BIGINT || ' fell together while the rest of the signal counted normally (approach closed, or a shared card / cable)' ELSE {{ silent }} END{% endset %}
 {% endif %}
+{% set dl = opt['drop_to_last_count'] %}
+{% if dl %}{# option drop_to_last_count (2026-12-03): the from-to of the text moves with its period (dlx) #}
+{% set dt0, dt2 = 'make_timestamp(coalesce(dd.a2, epoch_ns(x.drop_t)) // 1000)', 'make_timestamp(coalesce(dd.z2, epoch_ns(x.drop_t2)) // 1000)' %}
+{% set ma, mz = 'coalesce(dm.a2, x.md_a * ' ~ NSH ~ ')', 'coalesce(dm.z2, x.md_z * ' ~ NSH ~ ')' %}
+{% set mrange %}strftime(make_timestamp({{ ma }} // 1000), '%a %H:%M') || '-' || CASE WHEN ({{ mz }} - 1) // {{ DAYNS }} <> {{ ma }} // {{ DAYNS }} THEN strftime(make_timestamp({{ mz }} // 1000), '%a %H:%M') ELSE strftime(make_timestamp({{ mz }} // 1000), '%H:%M') END{% endset %}
+{% else %}
+{% set dt0, dt2 = 'x.drop_t', 'x.drop_t2' %}
+{% set mrange = "strftime(make_timestamp(x.md_a * 3600000000), '%a %H:%M') || '-' || strftime(make_timestamp(x.md_z * 3600000000), '%H:%M')" %}
+{% endif %}
 {% if opt['drop_end'] %}{# note 154b: plain words #}
 {% set level %}CASE WHEN x.own_after < 0.1 * x.exp_after THEN 'nearly stopped counting'
        WHEN x.occ_own >= 3.0 AND x.occ_own >= 3.0 * coalesce(x.occ_mates, 1.0) THEN format('counts fell while its time ON rose {:.0f} x (holds ON longer: stuck, or a changed '
                                          || 'setting)', x.occ_own)
-       ELSE 'counts and occupancy both fell' END || CASE WHEN x.drop_t IS NOT NULL THEN ' from ' || strftime(x.drop_t, '%a %H:%M') ELSE '' END
-       || CASE WHEN x.drop_t2 IS NOT NULL THEN ' to ' || strftime(x.drop_t2, '%a %H:%M') ELSE '' END
+       ELSE 'counts and occupancy both fell' END || CASE WHEN x.drop_t IS NOT NULL THEN ' from ' || strftime({{ dt0 }}, '%a %H:%M') ELSE '' END
+       || CASE WHEN x.drop_t2 IS NOT NULL THEN ' to ' || strftime({{ dt2 }}, '%a %H:%M') ELSE '' END
        || format(': {:.0f} per hour where its phase mates'' traffic gives ~{:.0f} (GEH {:.1f})', x.own_after,
                  x.exp_after, x.geh_drop){% endset %}
 {% else %}
-{% set level %}'counts dropped' || CASE WHEN x.drop_t IS NOT NULL THEN ' from ' || strftime(x.drop_t, '%a %H:%M')
+{% set level %}'counts dropped' || CASE WHEN x.drop_t IS NOT NULL THEN ' from ' || strftime({{ dt0 }}, '%a %H:%M')
        ELSE '' END || format(': {:.0f} per hour where its phase mates'' traffic gives ~{:.0f} (GEH {:.1f}); '
                              || 'its occupancy fell too', x.own_after, x.exp_after, x.geh_drop){% endset %}
 {% endif %}
@@ -77,13 +86,17 @@ WHERE u.lam >= l.lim_dropout AND NOT (u.a < x.drop_b1 AND u.z > x.drop_b0) {% if
 {% set silent %}{{ silent }} || coalesce((SELECT '; also ' || string_agg({{ lib.hm('w.s_ns + u.a * ' ~ NS5) }} || '-' || {{ lib.hm('w.s_ns + u.z * ' ~ NS5) }} || format(' (~{:,.0f})', u.lam), ', ' ORDER BY u.a) FILTER (u.rk <= 3) || CASE WHEN count(*) > 3 THEN format(' and {} more', count(*) - 3) ELSE '' END FROM (SELECT *, row_number() OVER (ORDER BY round(lam, 6) DESC, a) AS rk FROM silmore WHERE dev = x.dev AND det = x.det) u), ''){% endset %}
 {% endif %}
 {% if opt['mate_drop'] %}{# note 154n: the run against the phase mates, when it rates the drop #}
-{% set level %}CASE WHEN coalesce(v.v_lvl_md, 0) > coalesce(v.v_lvl_old, 0) THEN format('counts fell to {:.0f} % of what its phase mates gave at that time of day on the other days: ', 100 * x.md_r) || strftime(make_timestamp(x.md_a * 3600000000), '%a %H:%M') || '-' || strftime(make_timestamp(x.md_z * 3600000000), '%H:%M') || format(' ({} h, ~{:.0f} an hour where ~{:.0f} expected; GEH {:.0f})', x.md_h, x.md_own, x.md_exp, x.md_geh) ELSE {{ level }} END{% endset %}
+{% set level %}CASE WHEN coalesce(v.v_lvl_md, 0) > coalesce(v.v_lvl_old, 0) THEN format('counts fell to {:.0f} % of what its phase mates gave at that time of day on the other days: ', 100 * x.md_r) || {{ mrange }} || format(' ({} h, ~{:.0f} an hour where ~{:.0f} expected; GEH {:.0f})', x.md_h, x.md_own, x.md_exp, x.md_geh) ELSE {{ level }} END{% endset %}
 {% endif %}
 {% if opt['count_rise'] %}
 {# against almost-silent mates the multiple means nothing (mr_r = own / max(mates, 1e-9) reached 2.3e12): plain words from 100 x #}
 {% set rise %}CASE WHEN x.mr_r >= 100 THEN 'counts rose far above its phase mates, which gave almost nothing at that time of day on the other days: ' ELSE format('counts rose to {:.1f} x what its phase mates gave at that time of day on the other days: ', x.mr_r) END || strftime(make_timestamp(x.mr_a * 3600000000), '%a %H:%M') || '-' || strftime(make_timestamp(x.mr_z * 3600000000), '%H:%M') || format(' ({} h, GEH {:.0f}): extra calls', x.mr_h, x.mr_geh){% endset %}
 {% else %}
 {% set rise = "''" %}
+{% endif %}
+{% if dl %}
+-- @step dlx mat
+{{ lib.stretch(("SELECT x.dev, x.det, x.md_a * " ~ NSH ~ " AS a, x.md_z * " ~ NSH ~ " AS z FROM xf x JOIN fnd f USING (dev, det) WHERE f.key = 'level' AND x.md_a IS NOT NULL UNION ALL " if opt['mate_drop'] else "") ~ "SELECT x.dev, x.det, epoch_ns(x.drop_t), coalesce(epoch_ns(x.drop_t2), w.e_ns) FROM xf x JOIN fnd f USING (dev, det) JOIN win w USING (dev) WHERE f.key = 'level' AND x.drop_t IS NOT NULL") }}
 {% endif %}
 -- @step evid
 SELECT f.dev, f.det, f.key, f.ki,
@@ -114,7 +127,10 @@ SELECT f.dev, f.det, f.key, f.ki,
        || CASE WHEN x.tod_mate_r IS NOT NULL THEN format('{:.0f} %', 100 * x.tod_mate_r ^ 2) ELSE 'none' END END
   END AS txt
 FROM fnd f JOIN xf x USING (dev, det) JOIN finV v USING (dev, det) JOIN limits l USING (dev, det) JOIN win w USING (dev)
-LEFT JOIN eps e USING (dev, det)
+LEFT JOIN eps e USING (dev, det){% if dl %}
+{% if opt['mate_drop'] %}LEFT JOIN dlx dm ON dm.dev = x.dev AND dm.det = x.det AND dm.a = x.md_a * {{ NSH }} AND dm.z = x.md_z * {{ NSH }}
+{% endif %}LEFT JOIN dlx dd ON dd.dev = x.dev AND dd.det = x.det AND dd.a = epoch_ns(x.drop_t) AND dd.z = coalesce(epoch_ns(x.drop_t2), w.e_ns){% endif %}
+
 {% if lc %}
 {# note 154: lane closures and timing-plan switches, reported (severity 'info') next to the faults #}
 {% set rng = lib.hm('r.a_ns') ~ " || '-' || " ~ lib.hm('r.z_ns') %}

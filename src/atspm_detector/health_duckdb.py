@@ -124,7 +124,14 @@ OPTIONS = {"silent_limits": True, "silent_merge": True, "no_recovery_cap": True,
            "closure_mates": True,
            # 2026-11-30 (user, 2B346 det 63): a timing-plan switch needs a real pattern change at both ends (not the
            # midnight re-log of the same pattern, not the window end) and none inside it (judge/closure.sql)
-           "plan_real_change": True}
+           "plan_real_change": True,
+           # 2026-12-03 (user, 05046 det 4 / 5: dead from 12/1 22:xx, but "counts dropped" only 12/2 04-22 h, the hours
+           # its mates predicted >= MATE_HOURS min_exp): a counts-dropped period (hour-by-hour mate drop / level drop) runs
+           # back to the detector's last actuation before it and on to its first after it (or the window end) over the
+           # 5-min bins where it logged nothing (no ON, < 1 s of known time ON; unknown-state time, as 05046's after its
+           # outage, does not stop it); a signal-wide logging gap (no data, not zero counts) stops it at the gap's edge.  Only the times move (periods and the Detail's from-to): severity, status and the
+           # detectors flagged stay (judge/periods.sql, outputs.sql; _lib.stretch).  Off: pending review
+           "drop_to_last_count": False}
 OPTIONS_OFF = {k: (None if k == "lane_pairs" else k == "occ_strict") for k in OPTIONS}   # 1.2.0, time ON not imputed
 NEMA_PAIRS = ((2, 5), (1, 6), (3, 8), (4, 7))
 # option preempt_holds: a preemption runs from its call input on (102) or entry (105) to the first input off (104), max

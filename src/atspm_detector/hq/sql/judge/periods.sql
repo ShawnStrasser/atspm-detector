@@ -76,7 +76,8 @@ SELECT f.dev, f.det, 20 + f.ki AS o, w.s_ns AS a, w.e_ns AS z, CASE f.key WHEN '
 FROM fnd f JOIN finV v USING (dev, det) JOIN xf x USING (dev, det) JOIN win w USING (dev) JOIN limits l USING (dev, det)
 WHERE v.health_st IN ('suspect', 'bad')
 {# in a lane closure / plan switch of its own, or within 30 min of one (the lane reopening) #}
--- @step pall
+{% set dl = opt['drop_to_last_count'] %}
+-- @step {{ 'pall0' if dl else 'pall' }}{{ ' mat' if dl else '' }}
 SELECT p.dev, p.det, p.o, p.a, p.z, p.what,
        CASE WHEN p.o IN (2, 3) AND p.z - p.a >= 4 * {{ NSH }} AND p.x >= p.lo THEN greatest(p.conf, 0.8) ELSE p.conf END AS sev,
        p.lim, {{ '(SELECT count(*) > 0 FROM lcres c WHERE c.dev = p.dev AND c.det = p.det AND c.a_ns < p.z + 1800000000000 AND c.z_ns > p.a - 1800000000000)' if lc else 'false' }} AS lc, p.what IN {{ WHOLE|inlist }} AS ww
@@ -87,4 +88,14 @@ WHERE NOT EXISTS (SELECT 1 FROM pkept p WHERE p.dev = w.dev AND p.det = w.det AN
 
 UNION ALL
 SELECT p.dev, p.det, 30, w.s_ns, w.e_ns, 'pulse mode', 0.5, NULL, false, true FROM pmode p JOIN win w USING (dev){% endif %}
+{% if dl %}
+
+{# option drop_to_last_count (2026-12-03, user, 05046 det 4 / 5): a counts-dropped period of the hourly checks (o 4: the
+   mate drop and the level drop) runs back to the detector's last actuation and on to its first (_lib.stretch); its
+   severity and in_closure stay those of its own hours #}
+-- @step pall
+SELECT p.* REPLACE (coalesce(s.a2, p.a) AS a, coalesce(s.z2, p.z) AS z)
+FROM pall0 p LEFT JOIN ({{ lib.stretch('SELECT dev, det, a, z FROM pall0 WHERE o = 4 AND NOT ww') }}) s
+  ON p.o = 4 AND NOT p.ww AND s.dev = p.dev AND s.det = p.det AND s.a = p.a AND s.z = p.z
+{% endif %}
 
