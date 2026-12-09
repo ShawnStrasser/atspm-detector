@@ -16,12 +16,15 @@
 {% if np %}
 {# note 164 (option night_periods): the nights
    busy at night was flagged on (time-of-day check, lvl > 0; with busy_long_zone a night the long-zone test excuses only
-   when every flagged night is excused, as the verdict keeps it then), and the night tod_d0 named: bnights #}
+   when every flagged night is excused, as the verdict keeps it then), and the night tod_d0 named; each from the first
+   01:00 of the clock at or after its day's start (a window not starting at midnight scores its first 24 h as one day,
+   d0 = the window start) to 05:00, clipped to the window: bnights #}
 -- @step bnights mat
-SELECT DISTINCT dev, det, d0 FROM (
+SELECT n.dev, n.det, greatest(n.a, w.s_ns) AS a, least(n.a + 4 * {{ NSH }}, w.e_ns) AS z FROM (
+SELECT DISTINCT dev, det, ((d0 - {{ NSH }}) // {{ DAYNS }} + 1) * {{ DAYNS }} + {{ NSH }} AS a FROM (
   SELECT t.dev, t.det, t.d0 FROM tdl t JOIN xf x USING (dev, det)
   WHERE t.lvl > 0{{ ' AND (NOT t.lz OR coalesce(x.tod_lz, false))' if opt['busy_long_zone'] else '' }}
-  UNION ALL SELECT dev, det, tod_d0 FROM xf WHERE tod_d0 IS NOT NULL)
+  UNION ALL SELECT dev, det, tod_d0 FROM xf WHERE tod_d0 IS NOT NULL)) n JOIN win w USING (dev) WHERE n.a < w.e_ns
 {% endif %}
 -- @step pkept mat
 WITH r AS (SELECT * FROM finV WHERE health_st IN ('suspect', 'bad')),
@@ -59,7 +62,7 @@ runs_vol AS (SELECT dev, det, min(b) AS a, max(b) + 1 AS z FROM (SELECT dev, det
          {{ sc('rapid') }} FROM r JOIN runs_fast u USING (dev, det) JOIN win w USING (dev) WHERE r.f_rapid
   UNION ALL SELECT r.dev, r.det, 6, w.s_ns + u.a * {{ NS5 }}, least(w.s_ns + u.z * {{ NS5 }}, w.e_ns), 'too many for the traffic'
          {{ sc('volume') }} FROM r JOIN runs_vol u USING (dev, det) JOIN win w USING (dev) WHERE r.f_volume
-{% if np %}  UNION ALL SELECT r.dev, r.det, 7, n.d0 + {{ NSH }}, n.d0 + 5 * {{ NSH }}, 'busy at night'{{ sc('prof') }}
+{% if np %}  UNION ALL SELECT r.dev, r.det, 7, n.a, n.z, 'busy at night'{{ sc('prof') }}
          FROM r JOIN xf x USING (dev, det) JOIN bnights n USING (dev, det) WHERE r.f_prof AND NOT coalesce(x.flat, false)
 {% else %}  UNION ALL SELECT r.dev, r.det, 7, x.tod_d0 + {{ NSH }}, x.tod_d0 + 5 * {{ NSH }}, 'busy at night'{{ sc('prof') }}
          FROM r JOIN xf x USING (dev, det) WHERE r.f_prof AND x.tod_d0 IS NOT NULL AND NOT coalesce(x.flat, false)
