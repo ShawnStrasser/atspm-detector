@@ -60,3 +60,8 @@ SELECT x.*, k.{{ col }} AS {{ col }}_{{ b }} FROM {{ src if loop.first else name
 {% endmacro %}
 {# the expected-ONs run with the most expected ONs (stage 1 dr and dc share it) #}
 {% macro cap() %}{% if opt['no_recovery_cap'] %}JOIN win w ON w.dev = r.dev WHERE r.z - r.a <= w.nb5 - 12 AND s.n_on >= 5{% endif %}{% endmacro %}
+{# note 164 (option night_periods): (dev, a, z) each night of the window from h0 to h1 h of the clock (h1 > 24: the next
+   morning), clipped to the window (epoch ns of local time) #}
+{% macro nights(h0, h1) %}SELECT w.dev, greatest(u.d * {{ DAYNS }} + {{ h0 }} * {{ NSH }}, w.s_ns) AS a, least(u.d * {{ DAYNS }} + {{ h1 }} * {{ NSH }}, w.e_ns) AS z
+FROM win w, unnest(range(w.s_ns // {{ DAYNS }} - 1, w.e_ns // {{ DAYNS }} + 1)) AS u(d)
+WHERE u.d * {{ DAYNS }} + {{ h0 }} * {{ NSH }} < w.e_ns AND u.d * {{ DAYNS }} + {{ h1 }} * {{ NSH }} > w.s_ns{% endmacro %}

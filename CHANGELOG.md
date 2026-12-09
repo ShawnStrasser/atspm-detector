@@ -17,6 +17,17 @@
 - Detectors held ON with the same start and end now read "(same start and end): one common failure", without
   "check the cabinet first".
 
+**Health: one fault, one finding; night findings on their nights (options, off)**
+
+Three new options, off until reviewed (note 164):
+
+- `spiky_not_held`: a 10-minute bin a hold touches (ON at least as long as the shortest stuck-on limit of its function,
+  a Count zone held ON, a mostly-ON run) is neither judged for a burst nor part of the level a burst is measured against. A detector stuck on was often also
+  "spiky": the hold's zero counts pulled the level down and the chatter at its ends read as a burst.
+- `rise_not_held`: an hour the detector is held ON is no "counts too high" hour, as it was already no low hour.
+- `night_periods`: "busy at night" is drawn on 01-05 h of the nights it was flagged and "misses vehicles at night" on
+  21-05 h of each night, not over whole days. "No daily pattern" still spans the window.
+
 **Health: a count drop can run from the last count to the next (option, off)**
 
 - New option `drop_to_last_count` (off until reviewed): a "counts dropped" period of the hour-by-hour checks starts at the

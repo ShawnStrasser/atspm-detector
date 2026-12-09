@@ -12,6 +12,17 @@
 {% set spl = D['spk_lim']|dbl %}{# spiky: its bad number of 10-min bursts, in seconds #}
 {# too-fast ONs per hour (adapter) #}
 {{ ad.tfh() }}
+{% set np = opt['night_periods'] %}
+{% if np %}
+{# note 164 (option night_periods): the nights
+   busy at night was flagged on (time-of-day check, lvl > 0; with busy_long_zone a night the long-zone test excuses only
+   when every flagged night is excused, as the verdict keeps it then), and the night tod_d0 named: bnights #}
+-- @step bnights mat
+SELECT DISTINCT dev, det, d0 FROM (
+  SELECT t.dev, t.det, t.d0 FROM tdl t JOIN xf x USING (dev, det)
+  WHERE t.lvl > 0{{ ' AND (NOT t.lz OR coalesce(x.tod_lz, false))' if opt['busy_long_zone'] else '' }}
+  UNION ALL SELECT dev, det, tod_d0 FROM xf WHERE tod_d0 IS NOT NULL)
+{% endif %}
 -- @step pkept mat
 WITH r AS (SELECT * FROM finV WHERE health_st IN ('suspect', 'bad')),
 runs_hi AS (SELECT dev, det, min(k) AS a, max(k) + 1 AS z FROM (SELECT dev, det, k, k - row_number() OVER
@@ -48,10 +59,20 @@ runs_vol AS (SELECT dev, det, min(b) AS a, max(b) + 1 AS z FROM (SELECT dev, det
          {{ sc('rapid') }} FROM r JOIN runs_fast u USING (dev, det) JOIN win w USING (dev) WHERE r.f_rapid
   UNION ALL SELECT r.dev, r.det, 6, w.s_ns + u.a * {{ NS5 }}, least(w.s_ns + u.z * {{ NS5 }}, w.e_ns), 'too many for the traffic'
          {{ sc('volume') }} FROM r JOIN runs_vol u USING (dev, det) JOIN win w USING (dev) WHERE r.f_volume
-  UNION ALL SELECT r.dev, r.det, 7, x.tod_d0 + {{ NSH }}, x.tod_d0 + 5 * {{ NSH }}, 'busy at night'{{ sc('prof') }}
+{% if np %}  UNION ALL SELECT r.dev, r.det, 7, n.d0 + {{ NSH }}, n.d0 + 5 * {{ NSH }}, 'busy at night'{{ sc('prof') }}
+         FROM r JOIN xf x USING (dev, det) JOIN bnights n USING (dev, det) WHERE r.f_prof AND NOT coalesce(x.flat, false)
+{% else %}  UNION ALL SELECT r.dev, r.det, 7, x.tod_d0 + {{ NSH }}, x.tod_d0 + 5 * {{ NSH }}, 'busy at night'{{ sc('prof') }}
          FROM r JOIN xf x USING (dev, det) WHERE r.f_prof AND x.tod_d0 IS NOT NULL AND NOT coalesce(x.flat, false)
+{% endif %}
   UNION ALL SELECT r.dev, r.det, 7, w.s_ns, w.e_ns, {{ "CASE WHEN x.flat_nb THEN 'busy at night' ELSE 'no daily pattern' END" if opt['flat_busier_busy'] else "'no daily pattern'" }}{{ sc('prof') }}
-         FROM r JOIN xf x USING (dev, det) JOIN win w USING (dev) WHERE r.f_prof AND coalesce(x.flat, false)
+         FROM r JOIN xf x USING (dev, det) JOIN win w USING (dev) WHERE r.f_prof AND coalesce(x.flat, false){{ ' AND NOT x.flat_nb' if np and opt['flat_busier_busy'] else '' }}
+{% if np and opt['flat_busier_busy'] %}  UNION ALL SELECT r.dev, r.det, 7, n.a, n.z, 'busy at night'{{ sc('prof') }}
+         FROM r JOIN xf x USING (dev, det) JOIN ({{ lib.nights(1, 5) }}) n USING (dev) WHERE r.f_prof AND coalesce(x.flat, false) AND x.flat_nb
+  UNION ALL SELECT r.dev, r.det, 11, n.a, n.z, 'misses vehicles at night'{{ sc('night_drop') }}
+         FROM r JOIN ({{ lib.nights(21, 29) }}) n USING (dev) WHERE r.f_night_drop AND NOT r.silent_night
+{% elif np %}  UNION ALL SELECT r.dev, r.det, 11, n.a, n.z, 'misses vehicles at night'{{ sc('night_drop') }}
+         FROM r JOIN ({{ lib.nights(21, 29) }}) n USING (dev) WHERE r.f_night_drop AND NOT r.silent_night
+{% endif %}
   UNION ALL SELECT r.dev, r.det, 8, w.s_ns + u.a * 600000000000, least(w.s_ns + u.z * 600000000000, w.e_ns),
          'spiky counts',
          (SELECT max(o.g) FROM o10s o WHERE o.dev = u.dev AND o.det = u.det AND o.t >= u.a AND o.t < u.z AND o.sp),
@@ -80,7 +101,7 @@ WHERE v.health_st IN ('suspect', 'bad')
 -- @step {{ 'pall0' if dl else 'pall' }}{{ ' mat' if dl else '' }}
 SELECT p.dev, p.det, p.o, p.a, p.z, p.what,
        CASE WHEN p.o IN (2, 3) AND p.z - p.a >= 4 * {{ NSH }} AND p.x >= p.lo THEN greatest(p.conf, 0.8) ELSE p.conf END AS sev,
-       p.lim, {{ '(SELECT count(*) > 0 FROM lcres c WHERE c.dev = p.dev AND c.det = p.det AND c.a_ns < p.z + 1800000000000 AND c.z_ns > p.a - 1800000000000)' if lc else 'false' }} AS lc, p.what IN {{ WHOLE|inlist }} AS ww
+       p.lim, {{ '(SELECT count(*) > 0 FROM lcres c WHERE c.dev = p.dev AND c.det = p.det AND c.a_ns < p.z + 1800000000000 AND c.z_ns > p.a - 1800000000000)' if lc else 'false' }} AS lc, p.what IN {{ (['no daily pattern'] if np else WHOLE)|inlist }} AS ww
 FROM (SELECT p.*, {{ lib.conf('p.x', 'p.lo', 'p.hi') }} AS conf FROM pkept p) p
 UNION ALL
 SELECT w.dev, w.det, w.o, w.a, w.z, w.what, w.conf, w.lim, false, true FROM pwhole w

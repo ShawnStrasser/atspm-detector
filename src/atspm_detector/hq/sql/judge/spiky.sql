@@ -2,9 +2,23 @@
    (health_duckdb._spiky: health_counts.spiky) -> spk (per detector), spk_runs (the bursts). #}
 {% set P, k, wb = LJ['spiky'], D['spk_k'], D['spk_wb'] %}
 {% macro lvl(a, b) %}CASE WHEN len(list_filter(coalesce({{ a }}, []) || coalesce({{ b }}, []), lambda x: x IS NOT NULL)) >= 3 THEN list_median(list_filter(coalesce({{ a }}, []) || coalesce({{ b }}, []), lambda x: x IS NOT NULL)) END{% endmacro %}
+{% if opt['spiky_not_held'] %}
+{# note 164 (option spiky_not_held): the 10-min bins a hold touches -- a continuous ON as long as the shortest stuck-on
+   suspect limit of the detector's function or longer (its physical span: a hold the stuck-on check can report; a 5-min
+   queue on a presence zone is not one), Count zone held ON (hib), mostly-ON runs.  Such a bin is not covered (c): neither
+   judged for a burst nor part of the 2-h level; its count stays the mates' yardstick (own) #}
+{% set bs = LJ['spiky']['bin_min'] * 60 %}
+-- @step spkh mat
+SELECT DISTINCT dev, det, unnest(range(floor(s / {{ bs }})::BIGINT, ceil(f / {{ bs }})::BIGINT)) AS t FROM (
+  SELECT h.dev, h.det, h.s, h.f FROM hold h JOIN dz z USING (dev, det) LEFT JOIN ({{ D['spk_hold']|values('fn, lim') }}) l ON l.fn = z.fn
+  WHERE h.span >= coalesce(l.lim, {{ D['spk_hold']|map('last')|min|dbl }})
+  UNION ALL SELECT h.dev, h.det, h.k * w.bs, (h.k + 1) * w.bs FROM hib h JOIN win w USING (dev)
+{% if opt['mostly_on'] %}  UNION ALL SELECT dev, det, a * 600.0, z * 600.0 FROM mo_runs
+{% endif %}) WHERE f > s
+{% endif %}
 -- @step o10 mat
-SELECT g.dev, g.det, g.b // {{ k }} AS t, sum(g.n) AS own, bool_and(g.cov) AS c
-FROM g5 g JOIN win w USING (dev)
+SELECT g.dev, g.det, g.b // {{ k }} AS t, sum(g.n) AS own, bool_and(g.cov){{ ' AND NOT bool_or(h.t IS NOT NULL)' if opt['spiky_not_held'] else '' }} AS c
+FROM g5 g JOIN win w USING (dev){{ ' LEFT JOIN spkh h ON h.dev = g.dev AND h.det = g.det AND h.t = g.b // ' ~ k if opt['spiky_not_held'] else '' }}
 WHERE w.hours >= {{ LJ['min_hours_counts']|dbl }} AND w.nb5 // {{ k }} >= {{ D['spk_2wb'] }} AND g.b < w.nb5 // {{ k }} * {{ k }}
 GROUP BY g.dev, g.det, g.b // {{ k }}
 -- @step o10l

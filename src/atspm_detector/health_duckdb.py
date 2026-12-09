@@ -132,7 +132,20 @@ OPTIONS = {"silent_limits": True, "silent_merge": True, "no_recovery_cap": True,
            # 5-min bins where it logged nothing (no ON, < 1 s of known time ON; unknown-state time, as 05046's after its
            # outage, does not stop it); a signal-wide logging gap (no data, not zero counts) stops it at the gap's edge.  Only the times move (periods and the Detail's from-to): severity, status and the
            # detectors flagged stay (judge/periods.sql, outputs.sql; _lib.stretch).  Off: pending review
-           "drop_to_last_count": False}
+           "drop_to_last_count": False,
+           # 2026-12-08 (note 164, user: "stuck on" and "spiky counts" over the same time): a 10-min bin a hold touches
+           # (ON >= the shortest stuck-on limit of its function, a Count zone held ON, a mostly-ON run) is neither judged for a burst nor part of the
+           # 2-h level a burst is measured against -- the hold's near-zero counts pulled that level down and the chatter
+           # at its ends read as a burst: one fault, not two (judge/spiky.sql).  Off: pending review
+           "spiky_not_held": False,
+           # note 164: an hour the detector is held ON is no "counts too high" hour either and ends a run, as drop_not_held
+           # does for low hours (judge/mate_hours.sql; needs drop_not_held).  Off: pending review
+           "rise_not_held": False,
+           # note 164: the night findings drawn on the nights they speak of, not over whole days -- busy at night on
+           # 01-05 h of each night it was flagged (the flagged nights of the time-of-day check; with no daily pattern:
+           # every night), misses vehicles at night on 21-05 h of every night (the hours that check judges); no daily
+           # pattern stays over the window (judge/periods.sql).  Off: pending review
+           "night_periods": False}
 OPTIONS_OFF = {k: (None if k == "lane_pairs" else k == "occ_strict") for k in OPTIONS}   # 1.2.0, time ON not imputed
 NEMA_PAIRS = ((2, 5), (1, 6), (3, 8), (4, 7))
 # option preempt_holds: a preemption runs from its call input on (102) or entry (105) to the first input off (104), max
@@ -203,6 +216,8 @@ def _options(opt: dict | None) -> dict:
         raise ValueError("occ_strict=False (1.2.0's imputed time ON) was removed in 2.0.0; occ_strict must be True")
     if o["clean_yardsticks"] not in (False, True, "all"):
         raise ValueError("clean_yardsticks must be False, True or 'all'")
+    if o["rise_not_held"] and not o["drop_not_held"]:
+        raise ValueError("rise_not_held needs drop_not_held (its held hours)")
     return o
 
 
@@ -252,7 +267,10 @@ def _context(opt: dict, periods: bool, windows: bool, start, end, probabilities:
          "silent_bad": LJ["current"]["silent_exp"] * LJ["short"]["silent_bad_x"],   # bad silence, short samples
          "spk_k": int(P["bin_min"] * 60 // 300), "spk_wb": int(P["window_bins"]),   # spiky: 5-min bins per bin,
          "spk_2wb": 2 * int(P["window_bins"]),                                      # window bins (twice)
-         "spk_lim": P["bad"] * P["bin_min"] * 60}                                   # its bad bursts, in seconds
+         "spk_lim": P["bad"] * P["bin_min"] * 60,                                   # its bad bursts, in seconds
+         # spiky_not_held: per function its shortest stuck-on suspect limit (s), the shortest hold that check can report
+         "spk_hold": [[f, min(float(a) for k, (a, _) in LJ["h24"]["stuck_s"].items() if k.split("|")[0] == f)]
+                      for f in sorted({k.split("|")[0] for k in LJ["h24"]["stuck_s"]})]}
     groups = (lambda m: [[k for k in KEYS if m[k] == g] for g in sorted(set(m.values()))])
     fixed = bin_origin == "clock" if fixed_origin is None else fixed_origin
     return dict(opt=opt, periods=periods, windows=windows, clock=bin_origin == "clock", start=start, end=end,

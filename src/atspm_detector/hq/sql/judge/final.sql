@@ -74,8 +74,11 @@ SELECT s.dev, s.det, 20 AS o, w.s_ns AS a, w.e_ns AS z, 'stuck on' AS what, {{ l
        false AS lc, true AS ww FROM s JOIN win w USING (dev) WHERE s.s_stuck > 0 AND NOT {{ hold }}
 UNION ALL SELECT s.dev, s.det, 22, w.s_ns, w.e_ns, 'silent', {{ lib.conf('s.s_dropout', '0.35', '0.75') }}, NULL, false, true
        FROM s JOIN win w USING (dev) WHERE s.s_dropout > 0 AND NOT {{ gap }}
-UNION ALL SELECT s.dev, s.det, 23, w.s_ns, w.e_ns, 'misses vehicles at night', {{ lib.conf('s.s_night_drop', '0.35', '0.75') }}, NULL, false, true
+{% if opt['night_periods'] %}UNION ALL SELECT s.dev, s.det, 23, n.a, n.z, 'misses vehicles at night', {{ lib.conf('s.s_night_drop', '0.35', '0.75') }}, NULL, false, false
+       FROM s JOIN ({{ lib.nights(21, 29) }}) n USING (dev) WHERE s.s_night_drop > 0
+{% else %}UNION ALL SELECT s.dev, s.det, 23, w.s_ns, w.e_ns, 'misses vehicles at night', {{ lib.conf('s.s_night_drop', '0.35', '0.75') }}, NULL, false, true
        FROM s JOIN win w USING (dev) WHERE s.s_night_drop > 0
+{% endif %}
 UNION ALL SELECT s.dev, s.det, 24, w.s_ns, w.e_ns, 'counts dropped', {{ lib.conf('s.s_level', '0.35', '0.75') }}, NULL, false, true
        FROM s JOIN win w USING (dev) WHERE s.s_level > 0{% if bp %}
 
