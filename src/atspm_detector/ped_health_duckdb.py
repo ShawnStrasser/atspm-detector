@@ -115,6 +115,7 @@ import pandas as pd
 
 from . import ped_stop as _stop
 from .flash import without_flash
+from .local_events import local_events
 from .hq import plan as _plan
 from .hq import render as _render
 from .hq import run as _run
@@ -434,7 +435,14 @@ def judge_log(con, log: str, start=None, end=None, periods: bool = False, max_ev
               options: dict | None = None, assign: bool = False, carry=None, store: str = "", history=None,
               config: str | None = None):
     """ped_health over `log`: the raw events, or with store (its name and a dot) that store's ped log and what it kept of the signal's
-    logging (design 6): the one ped judge."""
+    logging (design 6): the one ped judge.  A raw log that is a view is read from a copy (local_events)."""
+    if store:
+        return _judge_log(con, log, start, end, periods, max_events, options, assign, carry, store, history, config)
+    with local_events(con, log) as table:
+        return _judge_log(con, table, start, end, periods, max_events, options, assign, carry, store, history, config)
+
+
+def _judge_log(con, log, start, end, periods, max_events, options, assign, carry, store, history, config):
     if carry is not None:  # ONs still open from an earlier chunk (ped_stop.open_ons): DeviceId, Input, t_on, Phase
         con.register("pq_carry", carry)
     if not store:       # no data from a signal in flash (flash.py); a store keeps its own log

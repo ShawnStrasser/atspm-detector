@@ -50,6 +50,7 @@ from pathlib import Path
 import pandas as pd
 
 from .flash import without_flash
+from .local_events import local_events
 from .hq import plan as _plan
 from .hq import render as _render
 from .hq import run as _run
@@ -370,7 +371,15 @@ def health(con, events_table: str = "events", detectors_table: str = "detectors"
     window on the quarter-hour at or before it, so bins, quarter-hours and hours lie on the clock, and times count from
     the epoch (the bins and the time axis of the incremental store: its answers equal this run's).
     `preempt_table` (option preempt_holds): a table holding the preempt events (DeviceId, Timestamp, EventId,
-    Parameter) when `events_table` does not (predict keeps them out of its classifier events); default: `events_table`."""
+    Parameter) when `events_table` does not (predict keeps them out of its classifier events); default: `events_table`.
+    An `events_table` that is a view is read from a copy (local_events)."""
+    with local_events(con, events_table) as table:
+        return _health(con, table, detectors_table, start, end, windows_table, max_events, distinct, options, periods,
+                       workers, bin_origin, preempt_table)
+
+
+def _health(con, events_table, detectors_table, start, end, windows_table, max_events, distinct, options, periods,
+            workers, bin_origin, preempt_table):
     opt = tuple(sorted(_options(options).items()))
     if bin_origin not in BIN_ORIGINS:
         raise ValueError(f"bin_origin must be one of {BIN_ORIGINS}")

@@ -32,6 +32,7 @@ from . import ped_health_duckdb as _ped
 from .hq import plan as _plan
 from .hq import render as _render
 from .hq import run as _run
+from .local_events import local_events
 
 VEHICLE, PED = "Vehicle", "Ped"
 FINDING_COLS = ["DeviceId", "DetectorType", "Detector", "Start", "End", "Label", "Confidence", "Detail"]
@@ -225,7 +226,8 @@ def health(con, events_table: str = "events", detectors_table: str = "detectors"
            ped_options: dict | None = None, ped_assign: bool = False, workers: int = 1, bin_origin: str = "window",
            ped_history=None, ped_config: str | None = None):
     """The health of the vehicle detectors and ped buttons of `events_table` on an existing DuckDB connection (nothing is
-    copied out): the findings table (FINDING_COLS), or with summary=True (findings, status).
+    copied out; a view of events is copied once into a temp file for both sides, local_events): the findings table
+    (FINDING_COLS), or with summary=True (findings, status).
 
     events_table      DeviceId, Timestamp, EventId, Parameter (the controller log, local time; any codes)
     detectors_table   DeviceId, Detector, phase, function, lanes [, p_advance, ... p_bike] [, configured_function]: the
@@ -255,6 +257,14 @@ def health(con, events_table: str = "events", detectors_table: str = "detectors"
         if ped:
             raise ValueError("windows_table has no ped side; give start / end, or ped=False")
         ped = False
+    with local_events(con, events_table) as table:      # one copy of a view for both sides (local_events)
+        return _health(con, table, detectors_table, start, end, vehicle, ped, summary, windows_table, max_events,
+                       ped_max_events, distinct, options, ped_options, ped_assign, workers, bin_origin, ped_history,
+                       ped_config)
+
+
+def _health(con, events_table, detectors_table, start, end, vehicle, ped, summary, windows_table, max_events,
+            ped_max_events, distinct, options, ped_options, ped_assign, workers, bin_origin, ped_history, ped_config):
     det = per = win = pin = ped_in = ped_per = None
     if ped is not False:
         if not (ped_history and {**_ped.OPT, **(ped_options or {})}.get("stop_history")):

@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+**Health: a view of events is read from a copy, so an empty file can no longer stall the checks**
+
+- `health()`, `ped_health()` and the vehicle `health_duckdb.health()` given a view (or a query) of events now copy its
+  rows once into a DuckDB file under the connection's `temp_directory`, removed when the run ends; a table is used as
+  it is. `findings.health()` makes one copy for the ped and vehicle sides together. Same answers.
+- Why: DuckDB plans each join from its inputs' row estimates, and a view over parquet files with an empty one among them
+  (hours a download held nothing for) was estimated at zero rows. The flash filter and each signal group's join then
+  built their hash tables from every event of the window: on 12/8 (3 days, 412M events, 5 empty files) the ped check
+  ran for hours instead of minutes. The files are now also read once, not once per step and signal group.
+
+**Health: the signal note no longer gives advice**
+
+- Detectors held ON with the same start and end now read "(same start and end): one common failure", without
+  "check the cabinet first".
+
 **Health: a count drop can run from the last count to the next (option, off)**
 
 - New option `drop_to_last_count` (off until reviewed): a "counts dropped" period of the hour-by-hour checks starts at the

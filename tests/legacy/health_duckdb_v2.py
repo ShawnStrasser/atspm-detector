@@ -2718,7 +2718,7 @@ FROM win w LEFT JOIN todnote t USING (dev){sgj}
 LEFT JOIN (SELECT g.dev, string_agg(len(g.g) || ' detectors (det ' || array_to_string(g.g, ', ') || ') held ON together '
                   || CASE WHEN g.k = 1 THEN 'from ' || {_hm('w.s_ns + round(g.s0 * 1e9)::BIGINT')} || ' for '
                           || {_dur('g.dur0')} ELSE g.k || ' times from ' || {_hm('w.s_ns + round(g.s0 * 1e9)::BIGINT')} END
-                  || ' (same start and end): one common failure, check the cabinet first', '; ' ORDER BY g.s0, g.g) AS txt
+                  || ' (same start and end): one common failure', '; ' ORDER BY g.s0, g.g) AS txt
            FROM cgrp g JOIN win w USING (dev) GROUP BY g.dev) c USING (dev)""")
 
 

@@ -2633,7 +2633,7 @@ FROM hq_win w LEFT JOIN hq_todnote t USING (dev) LEFT JOIN hq_sgr sr USING (dev)
 LEFT JOIN (SELECT g.dev, string_agg(len(g.g) || ' detectors (det ' || array_to_string(g.g, ', ') || ') held ON together '
                   || CASE WHEN g.k = 1 THEN 'from ' || strftime(make_timestamp((w.s_ns + round(g.s0 * 1e9)::BIGINT) // 1000), '%a %H:%M') || ' for '
                           || (CASE WHEN (g.dur0) < 300 THEN format('{:.0f} s', (g.dur0)) WHEN round_even((g.dur0) / 60.0, 0)::BIGINT < 60 THEN round_even((g.dur0) / 60.0, 0)::BIGINT || ' min' ELSE (round_even((g.dur0) / 60.0, 0)::BIGINT // 60) || ' h' || CASE WHEN round_even((g.dur0) / 60.0, 0)::BIGINT % 60 > 0 THEN ' ' || (round_even((g.dur0) / 60.0, 0)::BIGINT % 60) || ' min' ELSE '' END END) ELSE g.k || ' times from ' || strftime(make_timestamp((w.s_ns + round(g.s0 * 1e9)::BIGINT) // 1000), '%a %H:%M') END
-                  || ' (same start and end): one common failure, check the cabinet first', '; ' ORDER BY g.s0, g.g) AS txt
+                  || ' (same start and end): one common failure', '; ' ORDER BY g.s0, g.g) AS txt
            FROM hq_cgrp g JOIN hq_win w USING (dev) GROUP BY g.dev) c USING (dev)
 )
 SELECT w.DeviceId, o.det AS Detector, o.health_status, o.health_score, o.health_reason, o.health_categories,

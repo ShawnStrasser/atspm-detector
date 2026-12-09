@@ -125,7 +125,7 @@ def test_notes_become_labels_with_a_confidence(con):
             (2, "ok", "nothing unusual", "", "", "Extension time on a count zone: 3 of 90 ONs logged again without an OFF", "note A"),
             (4, "ok", "nothing unusual", "", "", "Set to pulse but holds ON: 3 ONs over 5 s, longest 9 s", "note A"),
             (5, "not_enough_data", "too few actuations to judge", "", "", "", "note A"))
-    d["health_signal_note"] = "5 of 6 detectors at this signal had an unusual night on Tue 06 Oct: a signal-wide event or an input change, not one bad detector; 3 detectors (det 1, 2, 4) held ON together from Mon 01:27 for 13 min (same start and end): one common failure, check the cabinet first"
+    d["health_signal_note"] = "5 of 6 detectors at this signal had an unusual night on Tue 06 Oct: a signal-wide event or an input change, not one bad detector; 3 detectors (det 1, 2, 4) held ON together from Mon 01:27 for 13 min (same start and end): one common failure"
     f = F.tables(con, d, per(), windows=WIN)
     assert len(f) == 3 * 7                                  # no time of their own: three days each
     one = f[f.Start == START].set_index("Label")
