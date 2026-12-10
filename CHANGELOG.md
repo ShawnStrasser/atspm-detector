@@ -17,9 +17,9 @@
 - Detectors held ON with the same start and end now read "(same start and end): one common failure", without
   "check the cabinet first".
 
-**Health: one fault, one finding; night findings on their nights (options, off)**
+**Health: one fault, one finding; night findings on their nights**
 
-Three new options, off until reviewed (note 164):
+Three new options, on (approved 2026-12-09, note 164):
 
 - `spiky_not_held`: a 10-minute bin a hold touches (ON at least as long as the shortest stuck-on limit of its function,
   a Count zone held ON, a mostly-ON run) is neither judged for a burst nor part of the level a burst is measured against. A detector stuck on was often also

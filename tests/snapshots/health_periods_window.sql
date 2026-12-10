@@ -1348,9 +1348,17 @@ r AS (SELECT *, sum((judged AND NOT low OR hd)::INT) OVER (PARTITION BY dev, det
 SELECT dev, det, min(j) FILTER (low) AS ja, max(j) FILTER (low) + 1 AS jz FROM r
 GROUP BY dev, det, grp HAVING count(*) FILTER (low) >= 2)
 ),
+hq_spkh AS MATERIALIZED (
+SELECT DISTINCT dev, det, unnest(range(floor(s / 600)::BIGINT, ceil(f / 600)::BIGINT)) AS t FROM (
+  SELECT h.dev, h.det, h.s, h.f FROM hq_hold h JOIN hq_dz z USING (dev, det) LEFT JOIN (SELECT * FROM (VALUES ('Advance', CAST(606.819377627 AS DOUBLE)), ('Bike', CAST(328.333559032 AS DOUBLE)), ('Count', CAST(342.090105353 AS DOUBLE)), ('Mid', CAST(606.819377048 AS DOUBLE)), ('Other', CAST(881.624355227 AS DOUBLE)), ('Presence', CAST(606.819377048 AS DOUBLE)), ('Yellow_Red', CAST(328.333559032 AS DOUBLE))) t(fn, lim)) l ON l.fn = z.fn
+  WHERE h.span >= coalesce(l.lim, CAST(328.333559032 AS DOUBLE))
+  UNION ALL SELECT h.dev, h.det, h.k * w.bs, (h.k + 1) * w.bs FROM hq_hib h JOIN hq_win w USING (dev)
+  UNION ALL SELECT dev, det, a * 600.0, z * 600.0 FROM hq_mo_runs
+) WHERE f > s
+),
 hq_o10 AS MATERIALIZED (
-SELECT g.dev, g.det, g.b // 2 AS t, sum(g.n) AS own, bool_and(g.cov) AS c
-FROM hq_g5 g JOIN hq_win w USING (dev)
+SELECT g.dev, g.det, g.b // 2 AS t, sum(g.n) AS own, bool_and(g.cov) AND NOT bool_or(h.t IS NOT NULL) AS c
+FROM hq_g5 g JOIN hq_win w USING (dev) LEFT JOIN hq_spkh h ON h.dev = g.dev AND h.det = g.det AND h.t = g.b // 2
 WHERE w.hours >= CAST(3.0 AS DOUBLE) AND w.nb5 // 2 >= 12 AND g.b < w.nb5 // 2 * 2
 GROUP BY g.dev, g.det, g.b // 2
 ),
@@ -1507,11 +1515,11 @@ WHERE h.q_hod IS NOT NULL AND p.Mm >= 5 GROUP BY p.dev, p.det, p.hid
 ),
 hq_mhf AS MATERIALIZED (
 SELECT g.dev, g.det, g.hid, g.M, g.O, v.E, o.occ_ref,
-       coalesce(v.nv >= 1 AND v.E >= CAST(8.0 AS DOUBLE), false) OR hd.hid IS NOT NULL AS jl, coalesce(v.nv >= 1, false) AS jh,
+       coalesce(v.nv >= 1 AND v.E >= CAST(8.0 AS DOUBLE), false) OR hd.hid IS NOT NULL AS jl, coalesce(v.nv >= 1, false) OR hd.hid IS NOT NULL AS jh,
        coalesce(v.nv >= 1 AND v.E >= CAST(8.0 AS DOUBLE) AND v.wlo >= 0.5 AND g.M <= CAST(0.75 AS DOUBLE) * o.own_ref AND (g.M - o.own_ref) / sqrt(CAST(1.5 AS DOUBLE) * o.own_ref + 1) <= -CAST(2.5 AS DOUBLE),
                 false) AND hd.hid IS NULL AS lo,
        coalesce(v.nv >= 1 AND v.nhi >= least(2, v.nv) AND v.nhi >= CAST(0.6 AS DOUBLE) * v.nv
-                AND g.M >= CAST(1.5 AS DOUBLE) * o.own_ref + 10 AND (g.M - o.own_ref) / sqrt(CAST(1.5 AS DOUBLE) * o.own_ref + 1) >= CAST(2.5 AS DOUBLE), false) AS hi
+                AND g.M >= CAST(1.5 AS DOUBLE) * o.own_ref + 10 AND (g.M - o.own_ref) / sqrt(CAST(1.5 AS DOUBLE) * o.own_ref + 1) >= CAST(2.5 AS DOUBLE), false) AND hd.hid IS NULL AS hi
 FROM hq_mhg g LEFT JOIN hq_mhv v USING (dev, det, hid) LEFT JOIN hq_mhoh o USING (dev, det, dy, hod) LEFT JOIN hq_hheld hd USING (dev, det, hid)
 ),
 hq_mhrun0 AS MATERIALIZED (
@@ -2573,6 +2581,13 @@ SELECT dev, det, h, sum(cf)::BIGINT AS cf, sum(ca)::BIGINT AS ca FROM (
   SELECT dev, det, b // 12, 0, sum(non) FROM hq_d5 GROUP BY dev, det, b // 12)
 GROUP BY dev, det, h HAVING sum(ca) > 0
 ),
+hq_bnights AS MATERIALIZED (
+SELECT n.dev, n.det, greatest(n.a, w.s_ns) AS a, least(n.a + 4 * 3600000000000, w.e_ns) AS z FROM (
+SELECT DISTINCT dev, det, ((d0 - 3600000000000) // 86400000000000 + 1) * 86400000000000 + 3600000000000 AS a FROM (
+  SELECT t.dev, t.det, t.d0 FROM hq_tdl t JOIN hq_xf x USING (dev, det)
+  WHERE t.lvl > 0 AND (NOT t.lz OR coalesce(x.tod_lz, false))
+  UNION ALL SELECT dev, det, tod_d0 FROM hq_xf WHERE tod_d0 IS NOT NULL)) n JOIN hq_win w USING (dev) WHERE n.a < w.e_ns
+),
 hq_pkept AS MATERIALIZED (
 WITH r AS (SELECT * FROM hq_finV WHERE health_st IN ('suspect', 'bad')),
 runs_hi AS (SELECT dev, det, min(k) AS a, max(k) + 1 AS z FROM (SELECT dev, det, k, k - row_number() OVER
@@ -2607,10 +2622,18 @@ UNION ALL SELECT r.dev, r.det, 4, (h.hid0 + u.ja) * 3600000000000, least((h.hid0
          , r.v_rapid, 0.35, 0.75, NULL FROM r JOIN runs_fast u USING (dev, det) JOIN hq_win w USING (dev) WHERE r.f_rapid
   UNION ALL SELECT r.dev, r.det, 6, w.s_ns + u.a * 300000000000, least(w.s_ns + u.z * 300000000000, w.e_ns), 'too many for the traffic'
          , r.v_volume, 0.35, 0.75, NULL FROM r JOIN runs_vol u USING (dev, det) JOIN hq_win w USING (dev) WHERE r.f_volume
-  UNION ALL SELECT r.dev, r.det, 7, x.tod_d0 + 3600000000000, x.tod_d0 + 5 * 3600000000000, 'busy at night', r.v_prof, 0.35, 0.75, NULL
-         FROM r JOIN hq_xf x USING (dev, det) WHERE r.f_prof AND x.tod_d0 IS NOT NULL AND NOT coalesce(x.hq_flat, false)
+  UNION ALL SELECT r.dev, r.det, 7, n.a, n.z, 'busy at night', r.v_prof, 0.35, 0.75, NULL
+         FROM r JOIN hq_xf x USING (dev, det) JOIN hq_bnights n USING (dev, det) WHERE r.f_prof AND NOT coalesce(x.hq_flat, false)
   UNION ALL SELECT r.dev, r.det, 7, w.s_ns, w.e_ns, CASE WHEN x.flat_nb THEN 'busy at night' ELSE 'no daily pattern' END, r.v_prof, 0.35, 0.75, NULL
-         FROM r JOIN hq_xf x USING (dev, det) JOIN hq_win w USING (dev) WHERE r.f_prof AND coalesce(x.hq_flat, false)
+         FROM r JOIN hq_xf x USING (dev, det) JOIN hq_win w USING (dev) WHERE r.f_prof AND coalesce(x.hq_flat, false) AND NOT x.flat_nb
+  UNION ALL SELECT r.dev, r.det, 7, n.a, n.z, 'busy at night', r.v_prof, 0.35, 0.75, NULL
+         FROM r JOIN hq_xf x USING (dev, det) JOIN (SELECT w.dev, greatest(u.d * 86400000000000 + 1 * 3600000000000, w.s_ns) AS a, least(u.d * 86400000000000 + 5 * 3600000000000, w.e_ns) AS z
+FROM hq_win w, unnest(range(w.s_ns // 86400000000000 - 1, w.e_ns // 86400000000000 + 1)) AS u(d)
+WHERE u.d * 86400000000000 + 1 * 3600000000000 < w.e_ns AND u.d * 86400000000000 + 5 * 3600000000000 > w.s_ns) n USING (dev) WHERE r.f_prof AND coalesce(x.hq_flat, false) AND x.flat_nb
+  UNION ALL SELECT r.dev, r.det, 11, n.a, n.z, 'misses vehicles at night', r.v_night_drop, 0.35, 0.75, NULL
+         FROM r JOIN (SELECT w.dev, greatest(u.d * 86400000000000 + 21 * 3600000000000, w.s_ns) AS a, least(u.d * 86400000000000 + 29 * 3600000000000, w.e_ns) AS z
+FROM hq_win w, unnest(range(w.s_ns // 86400000000000 - 1, w.e_ns // 86400000000000 + 1)) AS u(d)
+WHERE u.d * 86400000000000 + 21 * 3600000000000 < w.e_ns AND u.d * 86400000000000 + 29 * 3600000000000 > w.s_ns) n USING (dev) WHERE r.f_night_drop AND NOT r.silent_night
   UNION ALL SELECT r.dev, r.det, 8, w.s_ns + u.a * 600000000000, least(w.s_ns + u.z * 600000000000, w.e_ns),
          'spiky counts',
          (SELECT max(o.g) FROM hq_o10s o WHERE o.dev = u.dev AND o.det = u.det AND o.t >= u.a AND o.t < u.z AND o.sp),
@@ -2634,7 +2657,7 @@ WHERE v.health_st IN ('suspect', 'bad')
 hq_pall AS (
 SELECT p.dev, p.det, p.o, p.a, p.z, p.what,
        CASE WHEN p.o IN (2, 3) AND p.z - p.a >= 4 * 3600000000000 AND p.x >= p.lo THEN greatest(p.conf, 0.8) ELSE p.conf END AS sev,
-       p.lim, (SELECT count(*) > 0 FROM hq_lcres c WHERE c.dev = p.dev AND c.det = p.det AND c.a_ns < p.z + 1800000000000 AND c.z_ns > p.a - 1800000000000) AS lc, p.what IN ('busy at night', 'no daily pattern', 'misses vehicles at night') AS ww
+       p.lim, (SELECT count(*) > 0 FROM hq_lcres c WHERE c.dev = p.dev AND c.det = p.det AND c.a_ns < p.z + 1800000000000 AND c.z_ns > p.a - 1800000000000) AS lc, p.what IN ('no daily pattern') AS ww
 FROM (SELECT p.*, (CASE WHEN (p.x) > 0 AND (p.lo) > 0 THEN 1.0 / (1.0 + exp(-ln(4.0) * ln((p.x) / (p.lo)) / ln(greatest((p.hi) / (p.lo), 1.05)))) WHEN (p.lo) IS NOT NULL THEN 0.0 END) AS conf FROM hq_pkept p) p
 UNION ALL
 SELECT w.dev, w.det, w.o, w.a, w.z, w.what, w.conf, w.lim, false, true FROM hq_pwhole w
@@ -2701,8 +2724,10 @@ SELECT s.dev, s.det, 20 AS o, w.s_ns AS a, w.e_ns AS z, 'stuck on' AS what, (CAS
        false AS lc, true AS ww FROM s JOIN hq_win w USING (dev) WHERE s.s_stuck > 0 AND NOT s.ep_t0 IS NOT NULL
 UNION ALL SELECT s.dev, s.det, 22, w.s_ns, w.e_ns, 'silent', (CASE WHEN (s.s_dropout) > 0 AND (0.35) > 0 THEN 1.0 / (1.0 + exp(-ln(4.0) * ln((s.s_dropout) / (0.35)) / ln(greatest((0.75) / (0.35), 1.05)))) WHEN (0.35) IS NOT NULL THEN 0.0 END), NULL, false, true
        FROM s JOIN hq_win w USING (dev) WHERE s.s_dropout > 0 AND NOT s.drop_b1 > s.drop_b0
-UNION ALL SELECT s.dev, s.det, 23, w.s_ns, w.e_ns, 'misses vehicles at night', (CASE WHEN (s.s_night_drop) > 0 AND (0.35) > 0 THEN 1.0 / (1.0 + exp(-ln(4.0) * ln((s.s_night_drop) / (0.35)) / ln(greatest((0.75) / (0.35), 1.05)))) WHEN (0.35) IS NOT NULL THEN 0.0 END), NULL, false, true
-       FROM s JOIN hq_win w USING (dev) WHERE s.s_night_drop > 0
+UNION ALL SELECT s.dev, s.det, 23, n.a, n.z, 'misses vehicles at night', (CASE WHEN (s.s_night_drop) > 0 AND (0.35) > 0 THEN 1.0 / (1.0 + exp(-ln(4.0) * ln((s.s_night_drop) / (0.35)) / ln(greatest((0.75) / (0.35), 1.05)))) WHEN (0.35) IS NOT NULL THEN 0.0 END), NULL, false, false
+       FROM s JOIN (SELECT w.dev, greatest(u.d * 86400000000000 + 21 * 3600000000000, w.s_ns) AS a, least(u.d * 86400000000000 + 29 * 3600000000000, w.e_ns) AS z
+FROM hq_win w, unnest(range(w.s_ns // 86400000000000 - 1, w.e_ns // 86400000000000 + 1)) AS u(d)
+WHERE u.d * 86400000000000 + 21 * 3600000000000 < w.e_ns AND u.d * 86400000000000 + 29 * 3600000000000 > w.s_ns) n USING (dev) WHERE s.s_night_drop > 0
 UNION ALL SELECT s.dev, s.det, 24, w.s_ns, w.e_ns, 'counts dropped', (CASE WHEN (s.s_level) > 0 AND (0.35) > 0 THEN 1.0 / (1.0 + exp(-ln(4.0) * ln((s.s_level) / (0.35)) / ln(greatest((0.75) / (0.35), 1.05)))) WHEN (0.35) IS NOT NULL THEN 0.0 END), NULL, false, true
        FROM s JOIN hq_win w USING (dev) WHERE s.s_level > 0
 UNION ALL SELECT s.dev, s.det, 0, w.s_ns + round(s.ep_t0 * 1e9)::BIGINT, w.s_ns + round(s.ep_t1 * 1e9)::BIGINT, 'stuck on',
@@ -4083,9 +4108,17 @@ r AS (SELECT *, sum((judged AND NOT low OR hd)::INT) OVER (PARTITION BY dev, det
 SELECT dev, det, min(j) FILTER (low) AS ja, max(j) FILTER (low) + 1 AS jz FROM r
 GROUP BY dev, det, grp HAVING count(*) FILTER (low) >= 2)
 ),
+hq_spkh AS MATERIALIZED (
+SELECT DISTINCT dev, det, unnest(range(floor(s / 600)::BIGINT, ceil(f / 600)::BIGINT)) AS t FROM (
+  SELECT h.dev, h.det, h.s, h.f FROM hq_hold h JOIN hq_dz z USING (dev, det) LEFT JOIN (SELECT * FROM (VALUES ('Advance', CAST(606.819377627 AS DOUBLE)), ('Bike', CAST(328.333559032 AS DOUBLE)), ('Count', CAST(342.090105353 AS DOUBLE)), ('Mid', CAST(606.819377048 AS DOUBLE)), ('Other', CAST(881.624355227 AS DOUBLE)), ('Presence', CAST(606.819377048 AS DOUBLE)), ('Yellow_Red', CAST(328.333559032 AS DOUBLE))) t(fn, lim)) l ON l.fn = z.fn
+  WHERE h.span >= coalesce(l.lim, CAST(328.333559032 AS DOUBLE))
+  UNION ALL SELECT h.dev, h.det, h.k * w.bs, (h.k + 1) * w.bs FROM hq_hib h JOIN hq_win w USING (dev)
+  UNION ALL SELECT dev, det, a * 600.0, z * 600.0 FROM hq_mo_runs
+) WHERE f > s
+),
 hq_o10 AS MATERIALIZED (
-SELECT g.dev, g.det, g.b // 2 AS t, sum(g.n) AS own, bool_and(g.cov) AS c
-FROM hq_g5 g JOIN hq_win w USING (dev)
+SELECT g.dev, g.det, g.b // 2 AS t, sum(g.n) AS own, bool_and(g.cov) AND NOT bool_or(h.t IS NOT NULL) AS c
+FROM hq_g5 g JOIN hq_win w USING (dev) LEFT JOIN hq_spkh h ON h.dev = g.dev AND h.det = g.det AND h.t = g.b // 2
 WHERE w.hours >= CAST(3.0 AS DOUBLE) AND w.nb5 // 2 >= 12 AND g.b < w.nb5 // 2 * 2
 GROUP BY g.dev, g.det, g.b // 2
 ),
@@ -4242,11 +4275,11 @@ WHERE h.q_hod IS NOT NULL AND p.Mm >= 5 GROUP BY p.dev, p.det, p.hid
 ),
 hq_mhf AS MATERIALIZED (
 SELECT g.dev, g.det, g.hid, g.M, g.O, v.E, o.occ_ref,
-       coalesce(v.nv >= 1 AND v.E >= CAST(8.0 AS DOUBLE), false) OR hd.hid IS NOT NULL AS jl, coalesce(v.nv >= 1, false) AS jh,
+       coalesce(v.nv >= 1 AND v.E >= CAST(8.0 AS DOUBLE), false) OR hd.hid IS NOT NULL AS jl, coalesce(v.nv >= 1, false) OR hd.hid IS NOT NULL AS jh,
        coalesce(v.nv >= 1 AND v.E >= CAST(8.0 AS DOUBLE) AND v.wlo >= 0.5 AND g.M <= CAST(0.75 AS DOUBLE) * o.own_ref AND (g.M - o.own_ref) / sqrt(CAST(1.5 AS DOUBLE) * o.own_ref + 1) <= -CAST(2.5 AS DOUBLE),
                 false) AND hd.hid IS NULL AS lo,
        coalesce(v.nv >= 1 AND v.nhi >= least(2, v.nv) AND v.nhi >= CAST(0.6 AS DOUBLE) * v.nv
-                AND g.M >= CAST(1.5 AS DOUBLE) * o.own_ref + 10 AND (g.M - o.own_ref) / sqrt(CAST(1.5 AS DOUBLE) * o.own_ref + 1) >= CAST(2.5 AS DOUBLE), false) AS hi
+                AND g.M >= CAST(1.5 AS DOUBLE) * o.own_ref + 10 AND (g.M - o.own_ref) / sqrt(CAST(1.5 AS DOUBLE) * o.own_ref + 1) >= CAST(2.5 AS DOUBLE), false) AND hd.hid IS NULL AS hi
 FROM hq_mhg g LEFT JOIN hq_mhv v USING (dev, det, hid) LEFT JOIN hq_mhoh o USING (dev, det, dy, hod) LEFT JOIN hq_hheld hd USING (dev, det, hid)
 ),
 hq_mhrun0 AS MATERIALIZED (
@@ -5308,6 +5341,13 @@ SELECT dev, det, h, sum(cf)::BIGINT AS cf, sum(ca)::BIGINT AS ca FROM (
   SELECT dev, det, b // 12, 0, sum(non) FROM hq_d5 GROUP BY dev, det, b // 12)
 GROUP BY dev, det, h HAVING sum(ca) > 0
 ),
+hq_bnights AS MATERIALIZED (
+SELECT n.dev, n.det, greatest(n.a, w.s_ns) AS a, least(n.a + 4 * 3600000000000, w.e_ns) AS z FROM (
+SELECT DISTINCT dev, det, ((d0 - 3600000000000) // 86400000000000 + 1) * 86400000000000 + 3600000000000 AS a FROM (
+  SELECT t.dev, t.det, t.d0 FROM hq_tdl t JOIN hq_xf x USING (dev, det)
+  WHERE t.lvl > 0 AND (NOT t.lz OR coalesce(x.tod_lz, false))
+  UNION ALL SELECT dev, det, tod_d0 FROM hq_xf WHERE tod_d0 IS NOT NULL)) n JOIN hq_win w USING (dev) WHERE n.a < w.e_ns
+),
 hq_pkept AS MATERIALIZED (
 WITH r AS (SELECT * FROM hq_finV WHERE health_st IN ('suspect', 'bad')),
 runs_hi AS (SELECT dev, det, min(k) AS a, max(k) + 1 AS z FROM (SELECT dev, det, k, k - row_number() OVER
@@ -5342,10 +5382,18 @@ UNION ALL SELECT r.dev, r.det, 4, (h.hid0 + u.ja) * 3600000000000, least((h.hid0
          , r.v_rapid, 0.35, 0.75, NULL FROM r JOIN runs_fast u USING (dev, det) JOIN hq_win w USING (dev) WHERE r.f_rapid
   UNION ALL SELECT r.dev, r.det, 6, w.s_ns + u.a * 300000000000, least(w.s_ns + u.z * 300000000000, w.e_ns), 'too many for the traffic'
          , r.v_volume, 0.35, 0.75, NULL FROM r JOIN runs_vol u USING (dev, det) JOIN hq_win w USING (dev) WHERE r.f_volume
-  UNION ALL SELECT r.dev, r.det, 7, x.tod_d0 + 3600000000000, x.tod_d0 + 5 * 3600000000000, 'busy at night', r.v_prof, 0.35, 0.75, NULL
-         FROM r JOIN hq_xf x USING (dev, det) WHERE r.f_prof AND x.tod_d0 IS NOT NULL AND NOT coalesce(x.hq_flat, false)
+  UNION ALL SELECT r.dev, r.det, 7, n.a, n.z, 'busy at night', r.v_prof, 0.35, 0.75, NULL
+         FROM r JOIN hq_xf x USING (dev, det) JOIN hq_bnights n USING (dev, det) WHERE r.f_prof AND NOT coalesce(x.hq_flat, false)
   UNION ALL SELECT r.dev, r.det, 7, w.s_ns, w.e_ns, CASE WHEN x.flat_nb THEN 'busy at night' ELSE 'no daily pattern' END, r.v_prof, 0.35, 0.75, NULL
-         FROM r JOIN hq_xf x USING (dev, det) JOIN hq_win w USING (dev) WHERE r.f_prof AND coalesce(x.hq_flat, false)
+         FROM r JOIN hq_xf x USING (dev, det) JOIN hq_win w USING (dev) WHERE r.f_prof AND coalesce(x.hq_flat, false) AND NOT x.flat_nb
+  UNION ALL SELECT r.dev, r.det, 7, n.a, n.z, 'busy at night', r.v_prof, 0.35, 0.75, NULL
+         FROM r JOIN hq_xf x USING (dev, det) JOIN (SELECT w.dev, greatest(u.d * 86400000000000 + 1 * 3600000000000, w.s_ns) AS a, least(u.d * 86400000000000 + 5 * 3600000000000, w.e_ns) AS z
+FROM hq_win w, unnest(range(w.s_ns // 86400000000000 - 1, w.e_ns // 86400000000000 + 1)) AS u(d)
+WHERE u.d * 86400000000000 + 1 * 3600000000000 < w.e_ns AND u.d * 86400000000000 + 5 * 3600000000000 > w.s_ns) n USING (dev) WHERE r.f_prof AND coalesce(x.hq_flat, false) AND x.flat_nb
+  UNION ALL SELECT r.dev, r.det, 11, n.a, n.z, 'misses vehicles at night', r.v_night_drop, 0.35, 0.75, NULL
+         FROM r JOIN (SELECT w.dev, greatest(u.d * 86400000000000 + 21 * 3600000000000, w.s_ns) AS a, least(u.d * 86400000000000 + 29 * 3600000000000, w.e_ns) AS z
+FROM hq_win w, unnest(range(w.s_ns // 86400000000000 - 1, w.e_ns // 86400000000000 + 1)) AS u(d)
+WHERE u.d * 86400000000000 + 21 * 3600000000000 < w.e_ns AND u.d * 86400000000000 + 29 * 3600000000000 > w.s_ns) n USING (dev) WHERE r.f_night_drop AND NOT r.silent_night
   UNION ALL SELECT r.dev, r.det, 8, w.s_ns + u.a * 600000000000, least(w.s_ns + u.z * 600000000000, w.e_ns),
          'spiky counts',
          (SELECT max(o.g) FROM hq_o10s o WHERE o.dev = u.dev AND o.det = u.det AND o.t >= u.a AND o.t < u.z AND o.sp),
@@ -5369,7 +5417,7 @@ WHERE v.health_st IN ('suspect', 'bad')
 hq_pall AS (
 SELECT p.dev, p.det, p.o, p.a, p.z, p.what,
        CASE WHEN p.o IN (2, 3) AND p.z - p.a >= 4 * 3600000000000 AND p.x >= p.lo THEN greatest(p.conf, 0.8) ELSE p.conf END AS sev,
-       p.lim, (SELECT count(*) > 0 FROM hq_lcres c WHERE c.dev = p.dev AND c.det = p.det AND c.a_ns < p.z + 1800000000000 AND c.z_ns > p.a - 1800000000000) AS lc, p.what IN ('busy at night', 'no daily pattern', 'misses vehicles at night') AS ww
+       p.lim, (SELECT count(*) > 0 FROM hq_lcres c WHERE c.dev = p.dev AND c.det = p.det AND c.a_ns < p.z + 1800000000000 AND c.z_ns > p.a - 1800000000000) AS lc, p.what IN ('no daily pattern') AS ww
 FROM (SELECT p.*, (CASE WHEN (p.x) > 0 AND (p.lo) > 0 THEN 1.0 / (1.0 + exp(-ln(4.0) * ln((p.x) / (p.lo)) / ln(greatest((p.hi) / (p.lo), 1.05)))) WHEN (p.lo) IS NOT NULL THEN 0.0 END) AS conf FROM hq_pkept p) p
 UNION ALL
 SELECT w.dev, w.det, w.o, w.a, w.z, w.what, w.conf, w.lim, false, true FROM hq_pwhole w
@@ -5436,8 +5484,10 @@ SELECT s.dev, s.det, 20 AS o, w.s_ns AS a, w.e_ns AS z, 'stuck on' AS what, (CAS
        false AS lc, true AS ww FROM s JOIN hq_win w USING (dev) WHERE s.s_stuck > 0 AND NOT s.ep_t0 IS NOT NULL
 UNION ALL SELECT s.dev, s.det, 22, w.s_ns, w.e_ns, 'silent', (CASE WHEN (s.s_dropout) > 0 AND (0.35) > 0 THEN 1.0 / (1.0 + exp(-ln(4.0) * ln((s.s_dropout) / (0.35)) / ln(greatest((0.75) / (0.35), 1.05)))) WHEN (0.35) IS NOT NULL THEN 0.0 END), NULL, false, true
        FROM s JOIN hq_win w USING (dev) WHERE s.s_dropout > 0 AND NOT s.drop_b1 > s.drop_b0
-UNION ALL SELECT s.dev, s.det, 23, w.s_ns, w.e_ns, 'misses vehicles at night', (CASE WHEN (s.s_night_drop) > 0 AND (0.35) > 0 THEN 1.0 / (1.0 + exp(-ln(4.0) * ln((s.s_night_drop) / (0.35)) / ln(greatest((0.75) / (0.35), 1.05)))) WHEN (0.35) IS NOT NULL THEN 0.0 END), NULL, false, true
-       FROM s JOIN hq_win w USING (dev) WHERE s.s_night_drop > 0
+UNION ALL SELECT s.dev, s.det, 23, n.a, n.z, 'misses vehicles at night', (CASE WHEN (s.s_night_drop) > 0 AND (0.35) > 0 THEN 1.0 / (1.0 + exp(-ln(4.0) * ln((s.s_night_drop) / (0.35)) / ln(greatest((0.75) / (0.35), 1.05)))) WHEN (0.35) IS NOT NULL THEN 0.0 END), NULL, false, false
+       FROM s JOIN (SELECT w.dev, greatest(u.d * 86400000000000 + 21 * 3600000000000, w.s_ns) AS a, least(u.d * 86400000000000 + 29 * 3600000000000, w.e_ns) AS z
+FROM hq_win w, unnest(range(w.s_ns // 86400000000000 - 1, w.e_ns // 86400000000000 + 1)) AS u(d)
+WHERE u.d * 86400000000000 + 21 * 3600000000000 < w.e_ns AND u.d * 86400000000000 + 29 * 3600000000000 > w.s_ns) n USING (dev) WHERE s.s_night_drop > 0
 UNION ALL SELECT s.dev, s.det, 24, w.s_ns, w.e_ns, 'counts dropped', (CASE WHEN (s.s_level) > 0 AND (0.35) > 0 THEN 1.0 / (1.0 + exp(-ln(4.0) * ln((s.s_level) / (0.35)) / ln(greatest((0.75) / (0.35), 1.05)))) WHEN (0.35) IS NOT NULL THEN 0.0 END), NULL, false, true
        FROM s JOIN hq_win w USING (dev) WHERE s.s_level > 0
 UNION ALL SELECT s.dev, s.det, 0, w.s_ns + round(s.ep_t0 * 1e9)::BIGINT, w.s_ns + round(s.ep_t1 * 1e9)::BIGINT, 'stuck on',

@@ -1348,9 +1348,17 @@ r AS (SELECT *, sum((judged AND NOT low OR hd)::INT) OVER (PARTITION BY dev, det
 SELECT dev, det, min(j) FILTER (low) AS ja, max(j) FILTER (low) + 1 AS jz FROM r
 GROUP BY dev, det, grp HAVING count(*) FILTER (low) >= 2)
 ),
+hq_spkh AS MATERIALIZED (
+SELECT DISTINCT dev, det, unnest(range(floor(s / 600)::BIGINT, ceil(f / 600)::BIGINT)) AS t FROM (
+  SELECT h.dev, h.det, h.s, h.f FROM hq_hold h JOIN hq_dz z USING (dev, det) LEFT JOIN (SELECT * FROM (VALUES ('Advance', CAST(606.819377627 AS DOUBLE)), ('Bike', CAST(328.333559032 AS DOUBLE)), ('Count', CAST(342.090105353 AS DOUBLE)), ('Mid', CAST(606.819377048 AS DOUBLE)), ('Other', CAST(881.624355227 AS DOUBLE)), ('Presence', CAST(606.819377048 AS DOUBLE)), ('Yellow_Red', CAST(328.333559032 AS DOUBLE))) t(fn, lim)) l ON l.fn = z.fn
+  WHERE h.span >= coalesce(l.lim, CAST(328.333559032 AS DOUBLE))
+  UNION ALL SELECT h.dev, h.det, h.k * w.bs, (h.k + 1) * w.bs FROM hq_hib h JOIN hq_win w USING (dev)
+  UNION ALL SELECT dev, det, a * 600.0, z * 600.0 FROM hq_mo_runs
+) WHERE f > s
+),
 hq_o10 AS MATERIALIZED (
-SELECT g.dev, g.det, g.b // 2 AS t, sum(g.n) AS own, bool_and(g.cov) AS c
-FROM hq_g5 g JOIN hq_win w USING (dev)
+SELECT g.dev, g.det, g.b // 2 AS t, sum(g.n) AS own, bool_and(g.cov) AND NOT bool_or(h.t IS NOT NULL) AS c
+FROM hq_g5 g JOIN hq_win w USING (dev) LEFT JOIN hq_spkh h ON h.dev = g.dev AND h.det = g.det AND h.t = g.b // 2
 WHERE w.hours >= CAST(3.0 AS DOUBLE) AND w.nb5 // 2 >= 12 AND g.b < w.nb5 // 2 * 2
 GROUP BY g.dev, g.det, g.b // 2
 ),
@@ -1507,11 +1515,11 @@ WHERE h.q_hod IS NOT NULL AND p.Mm >= 5 GROUP BY p.dev, p.det, p.hid
 ),
 hq_mhf AS MATERIALIZED (
 SELECT g.dev, g.det, g.hid, g.M, g.O, v.E, o.occ_ref,
-       coalesce(v.nv >= 1 AND v.E >= CAST(8.0 AS DOUBLE), false) OR hd.hid IS NOT NULL AS jl, coalesce(v.nv >= 1, false) AS jh,
+       coalesce(v.nv >= 1 AND v.E >= CAST(8.0 AS DOUBLE), false) OR hd.hid IS NOT NULL AS jl, coalesce(v.nv >= 1, false) OR hd.hid IS NOT NULL AS jh,
        coalesce(v.nv >= 1 AND v.E >= CAST(8.0 AS DOUBLE) AND v.wlo >= 0.5 AND g.M <= CAST(0.75 AS DOUBLE) * o.own_ref AND (g.M - o.own_ref) / sqrt(CAST(1.5 AS DOUBLE) * o.own_ref + 1) <= -CAST(2.5 AS DOUBLE),
                 false) AND hd.hid IS NULL AS lo,
        coalesce(v.nv >= 1 AND v.nhi >= least(2, v.nv) AND v.nhi >= CAST(0.6 AS DOUBLE) * v.nv
-                AND g.M >= CAST(1.5 AS DOUBLE) * o.own_ref + 10 AND (g.M - o.own_ref) / sqrt(CAST(1.5 AS DOUBLE) * o.own_ref + 1) >= CAST(2.5 AS DOUBLE), false) AS hi
+                AND g.M >= CAST(1.5 AS DOUBLE) * o.own_ref + 10 AND (g.M - o.own_ref) / sqrt(CAST(1.5 AS DOUBLE) * o.own_ref + 1) >= CAST(2.5 AS DOUBLE), false) AND hd.hid IS NULL AS hi
 FROM hq_mhg g LEFT JOIN hq_mhv v USING (dev, det, hid) LEFT JOIN hq_mhoh o USING (dev, det, dy, hod) LEFT JOIN hq_hheld hd USING (dev, det, hid)
 ),
 hq_mhrun0 AS MATERIALIZED (

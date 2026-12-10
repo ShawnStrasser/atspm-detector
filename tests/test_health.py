@@ -284,7 +284,7 @@ def test_a_held_detector_is_not_also_a_count_drop_over_its_hold():
         return r.set_index("Detector").loc[17], per[per.Detector == 17]
     r, per = periods({})
     assert (per.condition == "stuck on").any() and not (per.condition == "counts dropped").any() and "Counts fall" not in r.health_reason
-    r, per = periods({"drop_not_held": False})                                   # as before: the same hours twice
+    r, per = periods({"drop_not_held": False, "rise_not_held": False})          # as before: the same hours twice
     q = per[per.condition == "counts dropped"]
     assert len(q) == 1 and (q.start.iloc[0], q.end.iloc[0]) == (h, z)
 

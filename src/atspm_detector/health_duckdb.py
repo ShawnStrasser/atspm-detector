@@ -136,16 +136,16 @@ OPTIONS = {"silent_limits": True, "silent_merge": True, "no_recovery_cap": True,
            # 2026-12-08 (note 164, user: "stuck on" and "spiky counts" over the same time): a 10-min bin a hold touches
            # (ON >= the shortest stuck-on limit of its function, a Count zone held ON, a mostly-ON run) is neither judged for a burst nor part of the
            # 2-h level a burst is measured against -- the hold's near-zero counts pulled that level down and the chatter
-           # at its ends read as a burst: one fault, not two (judge/spiky.sql).  Off: pending review
-           "spiky_not_held": False,
+           # at its ends read as a burst: one fault, not two (judge/spiky.sql).  Approved 2026-12-09
+           "spiky_not_held": True,
            # note 164: an hour the detector is held ON is no "counts too high" hour either and ends a run, as drop_not_held
-           # does for low hours (judge/mate_hours.sql; needs drop_not_held).  Off: pending review
-           "rise_not_held": False,
+           # does for low hours (judge/mate_hours.sql; needs drop_not_held).  Approved 2026-12-09
+           "rise_not_held": True,
            # note 164: the night findings drawn on the nights they speak of, not over whole days -- busy at night on
            # 01-05 h of each night it was flagged (the flagged nights of the time-of-day check; with no daily pattern:
            # every night), misses vehicles at night on 21-05 h of every night (the hours that check judges); no daily
-           # pattern stays over the window (judge/periods.sql).  Off: pending review
-           "night_periods": False}
+           # pattern stays over the window (judge/periods.sql).  Approved 2026-12-09
+           "night_periods": True}
 OPTIONS_OFF = {k: (None if k == "lane_pairs" else k == "occ_strict") for k in OPTIONS}   # 1.2.0, time ON not imputed
 NEMA_PAIRS = ((2, 5), (1, 6), (3, 8), (4, 7))
 # option preempt_holds: a preemption runs from its call input on (102) or entry (105) to the first input off (104), max
