@@ -14,7 +14,7 @@ fix_uncoded_zones.py RULE_A_ACTIVE = False; cabinet/v4r_long_zones.py check guar
   the candidate is trained on v4r. Sweep of the 947 kept radar Presence: none timed >= 60 ft; 37 drawn long
   without a distance all time 6-23 ft (stay Presence).
 ## Recipe (same data, folds, seeds as production 2.2.0 / commit 3424ba9)
-Function trees -> lanes -> three w32 shared nets (6 folds x 3 seeds + 3 full members, local GPU) ->
+README 2.3.0: phase .9848 = 761 signals, function .9308 = 639 signals (r2/score.json). Function trees -> lanes -> three w32 shared nets (6 folds x 3 seeds + 3 full members, local GPU) ->
 mean3 stacker -> decode_v3 -> setback P50; health on top. Old side = saved v4q outputs.
 Gate: v4q refits reproduce production (function .9304 / .9022, phase .9846 / .9634). Caveat: setback m30
 rebuilt from fresh features differs by 1e-13 and flips one split; production numbers used for the old side.
