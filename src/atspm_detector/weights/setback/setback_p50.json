@@ -4,7 +4,7 @@
    "files": [
     "setback_m30_q50_s0.txt"
    ],
-   "L_fit": 43.84615545442124,
+   "L_fit": 42.105263025806885,
    "n_train": 2877,
    "signals": 127,
    "onnx_files": [
@@ -15,7 +15,7 @@
    "files": [
     "setback_h6_q50_s0.txt"
    ],
-   "L_fit": 52.10526381172963,
+   "L_fit": 49.35526501042705,
    "n_train": 1456,
    "signals": 127,
    "onnx_files": [
@@ -26,7 +26,7 @@
    "files": [
     "setback_h24_q50_s0.txt"
    ],
-   "L_fit": 47.90322728013154,
+   "L_fit": 46.74999721348302,
    "n_train": 1459,
    "signals": 127,
    "onnx_files": [
@@ -37,7 +37,7 @@
    "files": [
     "setback_full_q50_s0.txt"
    ],
-   "L_fit": 47.38461538461538,
+   "L_fit": 46.75,
    "n_train": 732,
    "signals": 127,
    "onnx_files": [
@@ -138,5 +138,6 @@
  },
  "group_rule": "nearest training window length on a log scale (geometric means of 0.5 / 6 / 24 / 66 h)",
  "labels": "note 95: sb7 features (Sept-2026 windows) on the 2026-only OOF function",
- "note111": "ONE seed per length group (s0 = the note-95 seed-0 fit); note 109: tie (+0.3 [-0.3,+0.8] w50 pt)"
+ "note111": "ONE seed per length group (s0 = the note-95 seed-0 fit); note 109: tie (+0.3 [-0.3,+0.8] w50 pt)",
+ "note165": "note 165: refitted on labels v4r (long radar zones = Other, user 2026-12-14); recipe, data and folds unchanged"
 }

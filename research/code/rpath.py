@@ -98,6 +98,6 @@ import os as _os
 # note 95 (2026-10-05): v4q = v4p (note 94: user review v1, 05999 print, N1 print-vs-hand by model agreement, N2) + the
 # user's rulings of 2026-10-05 16:20 (loop 'advance presence' = Advance, channel text vs Function by model agreement,
 # 05999 d23 out) + three prints filed under other names. v4o / v4p stay on disk for comparisons.
-LABELS_CURRENT = REPO / "research" / "labels" / "function_labels_v4q.parquet"
+LABELS_CURRENT = REPO / "research" / "labels" / "function_labels_v4r2.parquet"
 LABELS_V3S = REPO / "research" / "labels" / "function_labels_v3s.parquet"
 DEC_ROLE_CURRENT = Path(_os.environ.get("DC_WORK", Path.home() / "dc_work")) / "lab95" / "dec_role_changed_v4q.parquet"

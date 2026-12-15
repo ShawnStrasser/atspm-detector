@@ -86,7 +86,8 @@ sql_f, sql_s = health_sql("events", "detectors", summary=True)  # the two querie
 - Nothing is copied out of the database. `health` runs the steps as temp tables named `hq_*` (each dropped as soon as it
   is no longer needed) and groups signals so a group holds at most `max_events` events (default 4 million, about 2 GB
   peak). `health_sql` is one `WITH` query whose steps are all named `hq_*`; DuckDB takes about half a second to plan it,
-  so for repeated calls prefer `health`. Table names are inserted as given.
+  so for repeated calls prefer `health`. With DuckDB 2.0.0 the one query can take minutes and spill gigabytes: use
+  2.0.1 or newer for `health_sql` (`health` is fast on either). Table names are inserted as given.
 - Cost on one desktop CPU (4 threads, events already in DuckDB): about 0.5 s for one signal-day, 1 s for 10, 7.5 s
   for 100 (about 75 ms per signal-day in large groups; a fixed half second or so per call).
 - Many signals: `health(..., workers=N)` runs the groups in N Python processes at once (one DuckDB process uses only

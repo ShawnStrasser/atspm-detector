@@ -1,6 +1,34 @@
 # Changelog
 
-## Unreleased
+## 2.3.0 - long radar zones are no longer Presence, one health finding per fault, night findings on their nights
+
+The function model is retrained, with the phase, lanes and setback models refitted to go with it. 2.2.0 was not published
+on PyPI, so an upgrade from 2.1.0 brings the 2.2.0 changes below as well.
+
+**Function: Presence means a 20 ft zone at the stop bar**
+
+- Presence is now only a zone about 20 ft long at the stop bar. A long radar zone is Other, also when it reaches the stop
+  bar and when the cabinet print or the controller calls it presence. Loops and video are unchanged.
+- Why: many long radar zones were labelled Presence in the training data, so the model learned to call them Presence. A
+  long zone holds the call for cars well back from the stop bar, so it does not measure what a stop-bar presence zone does.
+- Six-fold cross-validation against the corrected labels, 30 minutes or more of log, 639 signals:
+
+| | 2.2.0 | 2.3.0 |
+|---|---|---|
+| Function, all detectors | 89.2 % | 93.1 % |
+| Long radar zones called Presence (497) | 94.0 % | 3.2 % |
+| Advance | 94.7 % | 94.5 % |
+| Presence | 96.2 % | 94.7 % |
+| Count | 93.9 % | 93.8 % |
+| Yellow_Red | 87.6 % | 87.5 % |
+| Not an ATSPM detector (Mid, Bike, Other) | 69.0 % | 89.8 % |
+
+- The cost: a little more often than before, a real 20 ft Presence zone is called something else, mostly radar and video
+  zones. When the model does say Presence, it is right about 94 % of the time instead of 81 %.
+- Phase (98.5 %), lanes and setback are as accurate as before. Single answers can differ slightly from 2.2.0.
+- Accuracy is now reported from cross-validation. The 98.0 % / 91.7 % of earlier versions came from 115 held-out signals
+  scored under the earlier meaning of Presence; this model has not been scored on them.
+- The input and output columns are the same. If you rely on Presence for long radar zones, set those detectors yourself.
 
 **Health: a view of events is read from a copy, so an empty file can no longer stall the checks**
 
@@ -11,6 +39,11 @@
   (hours a download held nothing for) was estimated at zero rows. The flash filter and each signal group's join then
   built their hash tables from every event of the window: on 12/8 (3 days, 412M events, 5 empty files) the ped check
   ran for hours instead of minutes. The files are now also read once, not once per step and signal group.
+
+**Health: `health_sql` wants DuckDB 2.0.1 or newer**
+
+- DuckDB 2.0.0 plans the single query of `health_sql` badly: minutes and gigabytes of spill for a day of one signal, against
+  4 s on 2.0.1, with the same rows. `health()` is not affected. Documented; nothing changed in the query.
 
 **Health: the signal note no longer gives advice**
 

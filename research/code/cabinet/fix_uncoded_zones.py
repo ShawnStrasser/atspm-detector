@@ -4,7 +4,8 @@ to finished records like the other fix_* scripts (works in either store; run by 
     python fix_uncoded_zones.py --batches 1-10 --locked-labels-only            dry run
     python fix_uncoded_zones.py --batches 1-10 --locked-labels-only --apply    write records + sweep_changes.csv
 
-A. uncoded_long_presence: a radar zone read as Other / long_zone that runs upstream FROM the stop bar with NO code and
+A. RETIRED by the user's ruling of 2026-12-14 (a long radar zone is Other, whatever its code): no longer applied.
+   Was uncoded_long_presence: a radar zone read as Other / long_zone that runs upstream FROM the stop bar with NO code and
    NO written extent (no distance_ft, no range / length > 20 ft on the print; an extent quoted from a sister print does
    not count) -> Presence / stopbar_presence / before, flag uncoded_long_zone, confidence as read. Only a WRITTEN extent
    > 20 ft (or a written code such as 'Phase') keeps a long zone Other.
@@ -32,6 +33,7 @@ from fix_long_presence import OTHER_CODE, SETBACK, batch_dns, extents
 LOG = CAB / "sweep_changes.csv"
 FIELDS = ["DeviceName", "detector", "field", "old", "new", "rule"]
 RADAR = {"radar", "radar_or_video"}
+RULE_A_ACTIVE = False     # user 2026-12-14: long radar zones stay Other
 SISTER = re.compile(r"[^;()]*sister print[^;()]*", re.I)
 CODE_P = re.compile(r"(?<![A-Za-z])(P|Pres|Presence|CO\*?|Count|YR\*?|Y/R)(?![A-Za-z])")
 CO_TXT = re.compile(r"'\s*co\s*'|\bCO\*?\b", re.I)
@@ -79,7 +81,7 @@ def main():
             det, reason = int(d["detector"]), d.get("confidence_reason") or ""
             tech, fl = d.get("technology") or "", list(d.get("flags") or [])
             # A
-            if uncoded_long(d):
+            if RULE_A_ACTIVE and uncoded_long(d):
                 rule = "uncoded_long_presence"
                 setf(d, "function", "Presence", rule)
                 setf(d, "subtype", "stopbar_presence", rule)

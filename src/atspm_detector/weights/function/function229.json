@@ -243,7 +243,7 @@
  "files": [
   "function229_s0.txt"
  ],
- "n_estimators": 230,
+ "n_estimators": 220,
  "n_estimators_rule": "mean best iteration of the 18 note-95 2026-only six-fold fits (3 seeds); no early stopping",
  "params": {
   "objective": "multiclass",
@@ -259,12 +259,12 @@
  "averaging": "mean of the seeds' class probabilities",
  "recipe": "note 57 arm drop:pp_xcand+pp_pdiff+pp_v2+yr+ratio+phctx on frame v6e, v4q labels (note 89: v4m + exclusion groups restored to training), note-55 rows (min_on 5, clean, require_validated, not-checkable-high, health3, Dec-role fp rule), first.all.wi | note 95: Sept-2026 rows only (Dec-2024 never trained on), labels v4q",
  "trained_on": {
-  "n_rows": 234807,
-  "n_signals": 719,
+  "n_rows": 232173,
+  "n_signals": 716,
   "rows_by_class": {
    "Advance": 70120,
-   "Presence": 65426,
-   "Other": 38368,
+   "Presence": 53603,
+   "Other": 47557,
    "Count": 32387,
    "Mid": 12905,
    "Yellow_Red": 10797,
@@ -274,5 +274,6 @@
  "onnx_files": [
   "function229_s0.onnx"
  ],
- "note111": "ONE seed (s0 = the note-95 full-data seed-0 fit)"
+ "note111": "ONE seed (s0 = the note-95 full-data seed-0 fit)",
+ "note165": "note 165b: refitted on labels v4r2 (long radar zones = Other, user 2026-12-14 / 15); recipe and data unchanged"
 }

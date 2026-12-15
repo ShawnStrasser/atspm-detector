@@ -205,3 +205,22 @@ Model-decided rows carry `n1_model_decided`. Changes: `function_label_changes_v4
 # Function labels, locked v3 (note 95)
 `function_labels_locked_v3.parquet` = locked v2 + Q3 (loops -> Advance where no print disagrees) + Q4 (text vs Function rows
 -> `n1_pending_exam`, reason in `pending_reason`). Labels only. Use `truth_v3` + `label_use_v3`. Changes `function_label_changes_locked_v3.csv`.
+
+# Function labels, v4r — long radar zones are Other (user 2026-12-14, note 165)
+
+`function_labels_v4r.parquet` (git-ignored) = v4q + the user's 661-row change file `function_label_corrections_user_v4r.csv`
+(`research/code/cabinet/v4r_long_zones.py build`; column `rule_v4r`):
+* 497 long radar zones: training label Presence -> Other (truth -> Other where a truth existed, 414).
+* 164 left out of training and scoring (truth cleared).
+* Model agreement decides none of them (`n1_model_decided` False, `source` user_ruling). `v4r_long_zones.py check <table>`
+  asserts the ruling on any later table. Changes: `function_label_changes_v4r.csv`.
+`rpath.LABELS_CURRENT` points at v4r2 (below) since release 2.3.0; the `v3_retrain` slots still point at v4q.
+
+# Function labels, locked v4 (note 165)
+`function_labels_locked_v4.parquet` (git-ignored; `research/code/cabinet/locked_v4_long_zones.py`) = locked v3 + 84 long radar
+zones Presence -> Other (user ruling). `truth_v3` changes only where a truth existed (52); the other 30 + 2 stay unscored. Labels only.
+Changes `function_label_changes_locked_v4.csv`. Replaces v3 for the next exam.
+
+# Function labels, v4r1 and v4r2 (note 165)
+v4r1 = v4r + 14 D14 zones Other + 6 left out; v4r2 = v4r1 + the 21 print decisions of 2026-12-15 (19 Presence, 2 Other).
+Built and checked by `v4r_long_zones.py build1 / build2 / check`. v4r2 is THE label table since release 2.3.0 (2026-12-15).

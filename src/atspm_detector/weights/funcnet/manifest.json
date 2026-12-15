@@ -1,24 +1,24 @@
 {
  "members": [
   {
-   "tag": "x100_w32full",
-   "pair": "x100_w32full_pair.onnx",
-   "head": "x100_w32full_head.onnx",
-   "checkpoint": "x100_w32full_full.pt",
+   "tag": "r165_w32full",
+   "pair": "r165_w32full_pair.onnx",
+   "head": "r165_w32full_head.onnx",
+   "checkpoint": "r165_w32full_full.pt",
    "seed": 0
   },
   {
-   "tag": "x100_w32full_s1",
-   "pair": "x100_w32full_s1_pair.onnx",
-   "head": "x100_w32full_s1_head.onnx",
-   "checkpoint": "x100_w32full_s1_full.pt",
+   "tag": "r165_w32full_s1",
+   "pair": "r165_w32full_s1_pair.onnx",
+   "head": "r165_w32full_s1_head.onnx",
+   "checkpoint": "r165_w32full_s1_full.pt",
    "seed": 1
   },
   {
-   "tag": "x100_w32full_s2",
-   "pair": "x100_w32full_s2_pair.onnx",
-   "head": "x100_w32full_s2_head.onnx",
-   "checkpoint": "x100_w32full_s2_full.pt",
+   "tag": "r165_w32full_s2",
+   "pair": "r165_w32full_s2_pair.onnx",
+   "head": "r165_w32full_s2_head.onnx",
+   "checkpoint": "r165_w32full_s2_full.pt",
    "seed": 2
   }
  ],
@@ -51,7 +51,7 @@
   "Bike",
   "Other"
  ],
- "trained": "note 100c FULL x100_w32full / x100_w32full_s1 / x100_w32full_s2: plain siba, TCN width 32 (7 blocks), 2026-only (Sept-2026 rows of every non-locked training signal), labels v4q (tcn53/func_rows_v4q_2026.parquet), 40 epochs on the schedule replayed from the 18 w32 fold runs (s100/lr_w32_full.json), research tcn69_func (snap95)",
+ "trained": "note 165 FULL r165_w32full / _s1 / _s2: the note-100c recipe (TCN width 32, Sept-2026 rows of every non-locked training signal) on labels v4r; schedule replayed from the 18 r165_w32 fold runs",
  "candidate_filter": "ON by default: the pair graph runs only on (detector, candidate) pairs with ranker p >= .01; the head masks the others (logit -1e4)",
  "note": "production network (3 full-data width-32 members, 2026-only), one pass for phase (pair logit) and function (head)",
  "phase_head": "note 111: the pair graph's output s (pair phase logit) is the package's phase network: per member softmax over the kept candidates of the piece-mean logit, members averaged; blended 0.5 / 0.5 with the 1-seed ranker before the joint decoder (blend.json network_kind siba_phase_head)"

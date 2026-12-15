@@ -5,10 +5,12 @@ Input signal controller hi-res events; for every vehicle detector it returns the
 
 Use it to **build** a signal's ATSPM detector configuration, to **validate** what already have, or for vehicle and pedestrain detector health monitoring.
 
-* Tested on 115 signals it never trained on: phase right for 98.0 % of detectors, function 91.7 % (30 minutes or more of log).
+* Cross-validated, every signal scored by a model that never trained on it: phase right for 98.5 % of detectors (761 signals),
+  function 93.1 % (639 signals), with 30 minutes or more of log.
 * Fast and light: one second per signal on CPU.
 
-Functions: Stopbar Presence, Advance Count, Stopbar Count, Yellow Red Count, plus non-ATSPM detector classification Mid, Bike and Other.
+Functions: Stopbar Presence (a zone about 20 ft long at the stop bar), Advance Count, Stopbar Count, Yellow Red Count, plus
+non-ATSPM detector classification Mid, Bike and Other (long radar zones are Other).
 
 ## Install
 
@@ -34,10 +36,10 @@ results[["Detector", "phase_pred", "phase_prob", "function_pred", "function_prob
 
 | Detector | phase_pred | phase_prob | function_pred | function_prob | lanes | distance_ft | health_status |
 |---|---|---|---|---|---|---|---|
-| 2 | 2 | 0.99 | Advance | 0.90 | 2 | 164.0 | ok |
-| 3 | 2 | 1.00 | Advance | 0.64 | 1,2 | 153.0 | ok |
-| 4 | 2 | 1.00 | Presence | 0.40 | 1,2 | 0.0 | ok |
-| 5 | 2 | 1.00 | Advance | 0.53 | 1 | 152.0 | ok |
+| 2 | 2 | 1.00 | Advance | 0.97 | 2 | 167.0 | ok |
+| 3 | 2 | 1.00 | Advance | 0.57 | 1,2 | 154.0 | ok |
+| 4 | 2 | 0.99 | Presence | 0.35 | 1,2 | 0.0 | ok |
+| 5 | 2 | 1.00 | Advance | 0.43 | 1 | 153.0 | ok |
 | 6 | | | | | | | not_enough_data |
 
 From the bundled 30-minute sample; detector 6 had one actuation, too few to judge.

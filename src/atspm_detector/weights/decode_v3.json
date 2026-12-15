@@ -28,7 +28,7 @@
  ],
  "mode": "binary",
  "temperature": 1.0,
- "n_estimators": 355,
+ "n_estimators": 368,
  "params": {
   "objective": "binary",
   "learning_rate": 0.05,
@@ -47,7 +47,8 @@
   "labelled_pair_rows": 1837561,
   "period": "Sept-2026 only"
  },
- "n_estimators_rule": "mean best iteration of the six note-113 fold fits (v6_lagt_s0) [276, 462, 354, 491, 344, 203]",
+ "n_estimators_rule": "mean best iteration of the six fold fits [248, 594, 318, 454, 447, 148]",
  "first_stage_input": "ranker s0 0.5 / siba w32 x3 phase head 0.5 (net on ranker p >= .01)",
- "note": "note 113: channel-adjacency aggregates (adj_*) replaced by LEAD neighbours (lag_*, similarity.build_lead_window) -- no channel number in any form"
+ "note": "note 113: channel-adjacency aggregates (adj_*) replaced by LEAD neighbours (lag_*, similarity.build_lead_window) -- no channel number in any form",
+ "note165": "note 165: refitted on labels v4r (long radar zones = Other, user 2026-12-14); recipe, data and folds unchanged"
 }

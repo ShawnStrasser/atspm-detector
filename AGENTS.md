@@ -78,7 +78,12 @@ does, how to use it and how well it does; it is not a substitute for the rules b
   labels: keep the hand label if the model agrees with it; overwrite it with the print reading only if
   the model agrees with the print; otherwise leave the row out. Rows decided this way carry the flag
   `n1_model_decided`; report headline accuracy with and without them (they flatter the model). For the
-  locked key such rows stay "pending exam" until the exam. Every change is listed for the user's review. Lanes are counted **per phase, in total** (a phase serving two approaches with 2 + 1
+  locked key such rows stay "pending exam" until the exam. Every change is listed for the user's review.
+  **Long radar zones (user, 2026-12-14; replaces the 2026-09-23 / 2026-09-24 long-zone rulings for radar):**
+  stop-bar Presence means a 20 ft zone at the stop bar; a long radar zone is Other even when the print or controller
+  codes it "P" / "Presence", and also when it reaches the stop bar. A radar zone whose timing shows it is about 20 ft
+  long at the stop bar stays Presence however it is drawn; loops and video are unchanged. The model-agreement rule never decides these rows: run
+  `research/code/cabinet/v4r_long_zones.py check <table>` on every new label table. Lanes are counted **per phase, in total** (a phase serving two approaches with 2 + 1
   lanes has 3; the model cannot tell approaches apart, so never try). Whole-intersection rule: the
   model sees every active detector channel in production, so at a signal whose print was read
   completely, **every active channel that is not a labelled performance-measure detector is

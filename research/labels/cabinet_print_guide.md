@@ -88,6 +88,17 @@ A detector with too few actuations may be left unclassified; low-count detectors
     signature).
   * **Radar/video Presence is always exactly 0–20 ft** from the stop bar. A zone labelled 0–75, 0–100
     etc. is **not** Presence → Other (subtype `long_zone`).
+  * **Long radar zones are Other even when coded "P" / "Presence"** (user, 2026-12-14; replaces the
+    2026-09-23 and 2026-09-24 long-zone rulings for radar). Stop-bar Presence means a 20 ft zone at the
+    stop bar; on radar the drawn length counts, not only a written extent. Region 2 (D1, D3, D4, D5) and
+    D14 draw the long zone and the 20 ft zone separately: label the long one Other. A long zone
+    is Other also when it reaches the stop bar; a zone whose timing shows it is about 20 ft long at the
+    stop bar stays Presence however it is drawn. A radar zone that is
+    not drawn long but whose timing shows it turns off before the stop bar: leave it out and list it for
+    the user. Model agreement never decides these rows (the old model learned the wrong labels). District
+    and technology are for labelling only, never a model input.
+  * **Video and loops are unchanged** by that ruling: a video zone the print codes Presence, drawn long
+    with no written extent, stays Presence (2026-09-23).
   * On radar, a Count zone and a Yellow_Red zone may sit **exactly on top of each other** (two bubbles,
     e.g. 41 and 42, pointing to one rectangle) or be drawn side by side — same meaning.
   * A Yellow_Red zone may span two lanes.

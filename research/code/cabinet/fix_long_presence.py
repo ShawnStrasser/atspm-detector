@@ -1,4 +1,7 @@
-"""User decision 2026-09-23: a radar/video zone the print's table/label calls Presence ("P", "Pres", "Presence") IS
+"""RADAR PART RETIRED by the user's ruling of 2026-12-14: a long radar zone is Other even when the print or controller codes
+it "P" / "Presence". Since then this script changes VIDEO zones only (RETIRED_RADAR below); labels: v4r_long_zones.py.
+
+User decision 2026-09-23: a radar/video zone the print's table/label calls Presence ("P", "Pres", "Presence") IS
 Presence even when drawn long (drawings are not to scale). Only a zone whose length is WRITTEN as > 20 ft
 ("0-75", "20-75", "0-180 ft", distance_ft > 20) stays Other.
 
@@ -35,6 +38,7 @@ LOG = CAB / "sweep_changes.csv"
 FIELDS = ["DeviceName", "detector", "field", "old", "new", "rule"]
 RULE = "long_presence_user"
 FLAG = "drawn_long_no_distance"
+RETIRED_RADAR = {"radar", "radar_or_video"}   # user 2026-12-14: long radar zones are never turned into Presence
 NEW_REASON_DESC = ("orchestrator 2026-09-23: config description codes it Presence, drawn long but no written extent "
                    "-> Presence (confidence not raised)")
 NEW_REASON = "user 2026-09-23: table calls it Presence, drawn long but no written extent -> Presence (drawings not to scale)"
@@ -183,7 +187,10 @@ def main():
             if ext:
                 kept.setdefault(ext[0], []).append(key)
                 continue
-            if tech not in ("radar", "video", "radar_or_video"):
+            if tech in RETIRED_RADAR:
+                ambig.append({**key, "why": "long radar zone stays Other (user 2026-12-14)"})
+                continue
+            if tech != "video":
                 ambig.append({**key, "why": f"technology {tech}"})
                 continue
             if SETBACK.search(reason):

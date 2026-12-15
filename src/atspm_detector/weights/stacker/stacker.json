@@ -77,11 +77,11 @@
  },
  "num_boost_round": 150,
  "variant": "mean3 only (note 120 removed the fast switch and its 'single' / 'nonet' variants); ONE seed; note 111 recipe without pk_unhealthy (note 114); 1-seed trees OOF inputs",
- "net": "siba x100_w32 six-fold OOF (3-member mean)",
- "labels": "v4q (note 95); trees = 2026-only OOF of seed 0 only (note 111)",
+ "net": "siba r165_w32 six-fold OOF (3-member mean)",
+ "labels": "v4r2 (note 165b); trees = 2026-only OOF of seed 0 only",
  "trained_on": {
-  "rows": 176912,
-  "signals": 642,
+  "rows": 174937,
+  "signals": 639,
   "period": "Sept-2026"
  },
  "variants": {
@@ -90,10 +90,10 @@
     "stacker_mean3_s0.onnx"
    ],
    "use_when": "always (the only stacker since note 120)",
-   "trained": "mean3 (note 111 design C): 1-seed trees OOF + x100_w32 3-member-mean siba OOF (filtered), ONE stacker seed; note 114: without pk_unhealthy",
+   "trained": "mean3 (note 111 design C): 1-seed trees OOF + r165_w32 3-member-mean siba OOF (filtered), ONE stacker seed; note 114: without pk_unhealthy",
    "trained_on": {
-    "rows": 176912,
-    "signals": 642,
+    "rows": 174937,
+    "signals": 639,
     "period": "Sept-2026"
    }
   }
@@ -101,5 +101,6 @@
  "onnx_files": [
   "stacker_mean3_s0.onnx"
  ],
- "note114": "pk_unhealthy (stack-relative health flag) removed: health is not a classification input; hf_clus_n renamed stack_n (same values: hi-res stack size, pick.stack_sizes)"
+ "note114": "pk_unhealthy (stack-relative health flag) removed: health is not a classification input; hf_clus_n renamed stack_n (same values: hi-res stack size, pick.stack_sizes)",
+ "note165": "note 165b: refitted on labels v4r2 (long radar zones = Other, user 2026-12-14 / 15); recipe and data unchanged"
 }
