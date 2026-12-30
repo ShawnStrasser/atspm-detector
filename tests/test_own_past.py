@@ -455,3 +455,58 @@ def test_the_scenes_together_batch_store_and_live_runs(tmp_path):
     for cuts in ((), [T0 - 13 * HOUR, ON_AT + SEC] + AWKWARD):
         got = live_findings(ev, as_det_history((count, logged)), ped_history, cuts=cuts, folder=tmp_path, det=det, **kw)[0]
         same(got, want, f"{len(cuts) + 1} live runs")
+
+
+# ---- closure_own_usual, unused_inputs, bike_groups: one health() of the window == one live run == live runs cut anywhere
+
+def everywhere(ev, history, folder, det=DET, cuts=AWKWARD[2:4]):
+    want = batch(ev, history, det=det)
+    for c in ((), cuts):
+        same(live_findings(ev, as_det_history(history), cuts=c, folder=folder, det=det)[0], want, f"{len(c) + 1} live runs")
+    return want
+
+
+def test_a_closure_is_measured_against_the_detectors_own_usual(tmp_path):
+    """detector 1 at a tenth of the window's other days 10-15 h on the last day, its traffic on detector 2, or on none"""
+    day = [T0 + 2 * DAY]
+    ev = log({1: quiet(10, 15, 0.1, day), 2: quiet(10, 15, 1.9, day)})
+    fault = ["silent", "counts dropped"]
+    seen = lambda f: sorted(set(f[(f.Detector == 1) & (f.Confidence.isna() | (f.Confidence >= 0.5))].Label))
+    assert seen(batch(ev)) == seen(batch(ev, past(days=2))) == ["lane closure"]             # no past, or too few days of it
+    assert seen(everywhere(ev, past(), tmp_path)) == ["lane closure"]
+    low = past({1: quiet(10, 15, 0.2)})                                                     # half of what it counts there on other days
+    assert seen(everywhere(ev, low, tmp_path)) == []
+    assert seen(batch(ev, low, options={"closure_own_usual": False})) == ["lane closure"]
+    often = past({1: lambda d, t: per_hour(d, t, 0.1 if 10 <= t.hour < 15 and t.dayofweek < 4 else 1.0)})       # closed Monday to Thursday for weeks
+    assert seen(batch(ev, often)) == ["lane closure"]
+    f = seen(batch(log({1: quiet(10, 15, 0.1, day)}), past()))
+    assert f and set(f) <= set(fault)
+
+
+def test_an_unused_input_is_not_judged(tmp_path):
+    """four inputs held ON for hours: 7 not in the detectors table, 8 there with no phase, 9 with no phase that once counted 30 in a day, 10 with a phase"""
+    ev = log(more=[(T0 + d * DAY + 9 * HOUR + k * SEC, e, i) for d in range(3) for i in range(7, 11) for k, e in ((i, 82), (4 * 3600 + 60 * i, 81))])
+    det = pd.concat([DET, pd.DataFrame({"DeviceId": DEV, "Detector": [8, 9, 10], "phase": [None, None, 2.], "function": "Presence", "lanes": 1.0})], ignore_index=True)
+    counts, logged = past()
+    few = pd.DataFrame([(DEV, i, T0 - 9 * DAY + 8 * HOUR, n) for i, n in ((7, 29), (8, 29), (9, 30))], columns=counts.columns)
+    history = (pd.concat([counts, few]), logged)
+    stuck = lambda f: sorted(told(f, "stuck on").Detector.unique())
+    assert stuck(batch(ev, det=det)) == stuck(batch(ev, history, det=det, options={"unused_inputs": False})) == [7, 8, 9, 10]
+    f = everywhere(ev, history, tmp_path, det)
+    assert stuck(f) == [9, 10] and not f.Detector.isin([7, 8]).any()
+
+
+def test_a_bike_is_one_crossing_of_up_to_four_ons(tmp_path):
+    """every 20 minutes a group of ONs 0.3 s apart: 4 on bike detector 1, 6 on bike detector 2 (one over each midnight), 4 on vehicle detector 3"""
+    size = {1: 4, 2: 6, 3: 4}
+    groups = pd.date_range(T0 + pd.Timedelta(minutes=20), END, freq="20min", inclusive="left") - pd.Timedelta(milliseconds=700)
+    more = [(t + pd.Timedelta(milliseconds=300 * k + off), e, d) for t in groups for d, n in size.items() for k in range(n) for off, e in ((0, 82), (100, 81))]
+    ev = log(dets=range(4, 7), more=more)
+    det = DET.assign(function=["Bike", "Bike", *["Advance"] * 4])
+    cuts = [groups[100] + pd.Timedelta(milliseconds=m) for m in (350, 650, 1300)] + [groups[150] + pd.Timedelta(milliseconds=1250)]     # inside groups
+    f = everywhere(ev, past(), tmp_path, det, cuts)
+    fast = told(f, "too-fast actuations")
+    assert sorted(fast.Detector.unique()) == [2, 3]
+    n = len(groups)
+    assert f"{5 * n:,} of {6 * n:,} ONs" in fast[fast.Detector == 2].Detail.iloc[0]
+    assert sorted(told(batch(ev, det=det, options={"bike_groups": False}), "too-fast actuations").Detector.unique()) == [1, 2, 3]

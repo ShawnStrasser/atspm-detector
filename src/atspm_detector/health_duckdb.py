@@ -165,7 +165,17 @@ OPTIONS = {"silent_limits": True, "silent_merge": True, "no_recovery_cap": True,
            "flash_not_plan": True,
            # 2026-12-29 (user, 2B019 stuck on since 12/24, told "silent"): an ON from before the window still open is judged (stuck on) though the
            # detector sent nothing in the window: a store knows it from its carry, health() from open_ons= (adapters.sql dets)
-           "open_before": True}
+           "open_before": True,
+           # 2026-12-30 (approved by the owner; the next two act only with the detectors' own past): a lane closure needs the detector at
+           # CLOSURE_USUAL share or less of its own usual for the same hours and day type, adjusted for the other phases' traffic; above it
+           # nothing is told for those hours, no silence or count drop either (judge/closure.sql)
+           "closure_own_usual": True,
+           # an input with no phase in the detectors table that never reached UNUSED counts in a day of its past is not judged
+           # (judge_steps.sql)
+           "unused_inputs": True,
+           # 2026-12-30: too fast on a Bike detector: only the ONs in groups of BIKE_GROUP or more, each ON within 1 s of the one before; a
+           # smaller group is one crossing (extract/detector.sql, adapters.sql tf)
+           "bike_groups": True}
 OPTIONS_OFF = {k: (None if k == "lane_pairs" else k == "occ_strict") for k in OPTIONS}   # 1.2.0, time ON not imputed
 NEMA_PAIRS = ((2, 5), (1, 6), (3, 8), (4, 7))
 # option preempt_holds: a preemption runs from its call input on (102) or entry (105) to the first input off (104), max
@@ -194,12 +204,17 @@ LC_FAULT_DAY = {"sides": 2, "all": True}
 OWN_USUAL = {"share": 0.6, "counts": 10, "days": 3, "cover": 0.9, "broken": 0.1, "dead": 10}
 # option replaced: at least numbers new detector numbers in one day, each with >= counts ONs, none of them used in >= days past days
 REPLACED = {"numbers": 5, "counts": 10, "days": 14}
+# option closure_own_usual: the share of its usual a closed lane keeps at most; the usual = the median of its past days of the type (days or
+# more) without the mostly silent ones (under silent x its days-th highest); others: counts of the other phases needed to adjust it
+CLOSURE_USUAL = {"share": 0.15, "days": 3, "silent": 0.5, "others": 50}
+UNUSED = 30                             # option unused_inputs: counts in a day
+BIKE_GROUP = 5                          # option bike_groups: ONs
 # option flat_nights: whole nights (cover of 01-05 logged) and counts in them; the quantile of the past days' night shares, from >= days of
 # them, without its broken ones (a share over broken x the median's on night counts an hour or more)
 FLAT_NIGHTS = {"nights": 2, "counts": 10, "cover": 0.7, "q": 0.95, "days": 7, "broken": 3.0, "night": 10}
 FLASH_PATTERNS = (254, 255)
 PAST_DAYS = 28                          # how far before the window the past is read
-PAST_TABLES = ("past", "pday", "pgone")     # hq/sql/history.sql: what the judge reads of it
+PAST_TABLES = ("past", "pday", "pgone", "pmax")     # hq/sql/history.sql: what the judge reads of it
 MAX_DAYS = 92                           # longest window health() takes (a guard, not a dtype limit: bins INT32,
                                          # times BIGINT ns); memory ~15 MB per signal-day (note 154)
 PREFIX = "hq_"
@@ -290,7 +305,7 @@ def _context(opt: dict, periods: bool, windows: bool, start, end, probabilities:
     detectors table is read for each detector's phase only (an update); fixed_origin: the extractor's times count from
     the epoch (ORG) rather than each signal's window start, as with bin_origin "clock" and in every store (design 3.4), so
     a double expression on a time gives the same bits for any window and any chunking; TE: the window end on that axis.
-    past: the detectors' own past is bound (@PAST@, @PDAY@, @PGONE@); hol: the window's days (since the epoch) read as holidays."""
+    past: the detectors' own past is bound (@PAST@, @PDAY@, @PGONE@, @PMAX@); hol: the window's days (since the epoch) read as holidays."""
     if bin_origin not in BIN_ORIGINS:
         raise ValueError(f"bin_origin must be one of {BIN_ORIGINS}")
     LJ, R = _json("health_limits.json"), _json("health_v4_refs.json")
@@ -316,7 +331,9 @@ def _context(opt: dict, periods: bool, windows: bool, start, end, probabilities:
                 FAMS=groups(FAMILY), EVS=groups(EVID), CATEGORY=CATEGORY, NO_SHARED=NO_SHARED, WHOLE=WHOLE,
                 NEMA_PAIRS=NEMA_PAIRS, PREEMPT=PREEMPT, M=MATE_HOURS, CY=CLEAN_YARD, PULSE=PULSE, LCF=LC_FAULT_DAY,
                 PAST=past, HOL=hol if opt["holiday_usual"] else (), XC=xc, SIL="silok" if xc else "silall", MHR="mhok" if xc else "mhrun",
-                LVR="lvok" if xc else "lvr", OWN=OWN_USUAL, REPL=REPLACED, FNL=FLAT_NIGHTS, FLASHP=FLASH_PATTERNS)
+                LVR="lvok" if xc else "lvr", OWN=OWN_USUAL, REPL=REPLACED, FNL=FLAT_NIGHTS, FLASHP=FLASH_PATTERNS,
+                CLO=CLOSURE_USUAL, LCA="lcall" if past and opt["closure_own_usual"] else "lcres", UN=past and opt["unused_inputs"], UNUSED=UNUSED,
+                BIKE_GROUP=BIKE_GROUP)
 
 
 FINAL, PERIODS_FINAL = (s for _, s, _ in _plan.steps(_render.render("outputs/tables.sql")))
@@ -329,7 +346,7 @@ NO_CARRY = (f"(SELECT DeviceId, NULL::TIMESTAMP_NS AS TimeStamp, NULL::INTEGER A
 
 def _past_subs(where: str = PREFIX) -> dict:
     """the sources of the detectors' own past (PAST_TABLES), here or in a job file."""
-    return {"@PAST@": f"{where}past", "@PDAY@": f"{where}pday", "@PGONE@": f"{where}pgone"}
+    return {"@PAST@": f"{where}past", "@PDAY@": f"{where}pday", "@PGONE@": f"{where}pgone", "@PMAX@": f"{where}pmax"}
 
 
 def _subs(events: str, detectors: str, windows: str | None, distinct: bool = True) -> dict:
@@ -404,8 +421,8 @@ def _script(events_table: str, detectors_table: str, probs: bool, distinct: bool
 
 
 def _past(con, history, holidays, opt: dict) -> tuple:
-    """the detectors' own past (history: (counts, logged), see health) of the windows in hq_wall as the tables hq_past, hq_pday and
-    hq_pgone (hq/sql/history.sql): the window's holidays, as days since the epoch."""
+    """the detectors' own past (history: (counts, logged), see health) of the windows in hq_wall as the tables hq_past, hq_pday, hq_pgone
+    and hq_pmax (hq/sql/history.sql): the window's holidays, as days since the epoch."""
     lo, hi = con.execute(f"SELECT min(s_ns) // {DAYNS}, max(e_ns) // {DAYNS} FROM {PREFIX}wall").fetchall()[0]
     if lo is None:
         lo = hi = 0
@@ -418,7 +435,7 @@ def _past(con, history, holidays, opt: dict) -> tuple:
 
 
 def _drop_past(con) -> None:
-    for n in PAST_TABLES + ("pcnt", "prep", "oons"):
+    for n in PAST_TABLES + ("pcall", "pcnt", "prep", "oons"):
         con.execute(f"DROP TABLE IF EXISTS {PREFIX}{n}")
 
 
@@ -474,8 +491,8 @@ def health(con, events_table: str = "events", detectors_table: str = "detectors"
     `preempt_table` (option preempt_holds): a table holding the preempt events (DeviceId, Timestamp, EventId,
     Parameter) when `events_table` does not (predict keeps them out of its classifier events); default: `events_table`.
     An `events_table` that is a view is read from a copy (local_events).
-    `history`: (counts, logged), two tables or views of the detectors' own past, for the options own_usual, holiday_usual, replaced
-    and flat_nights: counts DeviceId, Detector, TimeStamp, Total (the ONs of each 15 minutes or hour; zeros not needed), logged
+    `history`: (counts, logged), two tables or views of the detectors' own past, for the options own_usual, holiday_usual, replaced,
+    flat_nights, closure_own_usual and unused_inputs: counts DeviceId, Detector, TimeStamp, Total (the ONs of each 15 minutes or hour; zeros not needed), logged
     DeviceId, TimeStamp (the 15-minute bins the signal logged anything).  Read: the PAST_DAYS days before each window.  None: the rules
     that need it are off.  `holidays`: the dates to read as holidays (None: holidays.py's list; []: none).
     `open_ons`: a table DeviceId, DetectorType, Detector, TimeStamp of the ONs from before the window with no OFF since (option open_before; the

@@ -66,7 +66,7 @@ DELETE FROM {{ s }}health_ped_events WHERE TimeStamp < {{ cut|ts }} AND NOT {{ s
 -- @step trim_log
 DELETE FROM {{ s }}health_log_15min WHERE TimeStamp < {{ cut|ts }}
 -- @step trim_carry
-DELETE FROM {{ s }}health_carry WHERE EventId IN (9201, 9202, 9221) AND (DeviceId, Parameter) IN (
+DELETE FROM {{ s }}health_carry WHERE EventId IN (9201, 9202, 9203, 9221) AND (DeviceId, Parameter) IN (
   SELECT DeviceId, Parameter FROM {{ s }}health_carry WHERE EventId IN (9201, 9202, 9221, 9222) GROUP BY DeviceId, Parameter
   HAVING max(TimeStamp) < {{ cut|ts }} - INTERVAL 1 MINUTE AND count(*) FILTER (EventId = 9222) = 0)
 -- @step trim_phases

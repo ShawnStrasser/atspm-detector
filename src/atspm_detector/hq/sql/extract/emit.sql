@@ -34,7 +34,9 @@ FROM xgq r JOIN win w USING (dev)
 SELECT w.DeviceId, r.det::SMALLINT AS Detector, {{ t('r.q * ' ~ NSQ) }} AS TimeStamp, r.Kind, r.a::INTEGER AS A,
        r.tb::SMALLINT AS B, r.n::INTEGER AS Count
 FROM (SELECT dev, det, q, 'on_us' AS Kind, a, NULL::INT AS tb, n FROM xtko
-      UNION ALL SELECT dev, det, q, 'gap_pair', ta, tb, n FROM xtkg) r JOIN win w USING (dev)
+      UNION ALL SELECT dev, det, q, 'gap_pair', ta, tb, n FROM xtkg{% if opt['bike_groups'] %}
+
+      UNION ALL SELECT dev, det, q, 'on_group', ta, NULL, n FROM xtkb{% endif %}) r JOIN win w USING (dev)
 -- @step health_intervals mat
 -- @emit health_intervals
 SELECT w.DeviceId, r.Kind, r.ch::INTEGER AS Channel, {{ t('r.s') }} AS StartTime, {{ t('r.f') }} AS EndTime,

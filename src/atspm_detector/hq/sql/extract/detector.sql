@@ -97,3 +97,29 @@ FROM (SELECT d.dev, d.det, d.dn,
                   WHEN d.ne = 81 AND d.nne = 81 THEN r.nxt END AS nx
       FROM xde d LEFT JOIN xrare r ON r.dev = d.dev AND r.det = d.det AND r.dn = d.dn WHERE d.eid = 82 AND d.old <> 1)
 WHERE ta < {{ TFC }}
+{% if opt['bike_groups'] %}
+{# option bike_groups: ONs that each come within 1 s of the ON before are one group; the fast ONs (ta as in xtf) of groups of BIKE_GROUP or more.
+   xon1: the ONs within 1 s of the ON before (prv), the carried ones from what the carry kept of their group (9203).  xong: such an ON with
+   the ones before it (q1 the ON before prv, ...).  xonf: a group is known at its BIKE_GROUP-th ON, which writes the ones before it too; each later
+   ON writes itself.  A batch run needs them for the bike detectors only (OVFN: a store does not know what a detector will be judged as) #}
+{% set N = BIKE_GROUP %}
+-- @step xon1 mat
+SELECT dev, det, dn, prv, round_even((dn - prv) / 1e8, 0)::INT AS ta, new FROM (
+  SELECT d.dev, d.det, d.dn, CASE WHEN d.pe = 82 THEN d.pdn WHEN d.pe = 81 AND d.ppe = 82 THEN d.p2dn
+                                     WHEN d.pe = 81 AND d.ppe = 81 THEN r.prv END AS prv, true AS new
+  FROM xde d LEFT JOIN xrare r ON r.dev = d.dev AND r.det = d.det AND r.dn = d.dn WHERE d.eid = 82 AND d.old = 0
+  UNION ALL
+  SELECT dev, det, dn, lag(dn) OVER (PARTITION BY dev, det ORDER BY dn), false
+  FROM (SELECT DISTINCT dev, par AS det, dn FROM xcar WHERE cid IN (9202, 9203, 9221, 9222))) f
+WHERE round_even((dn - prv) / 1e8, 0) <= 10{% if OVFN is not none %} AND EXISTS (SELECT 1 FROM dcl c WHERE c.dev = f.dev AND c.det = f.det AND c.fn = 'Bike'){% endif %}
+
+-- @step xong mat
+SELECT dev, det, dn, new, prv AS q0, ta AS t0{% for i in range(1, N) %}, CASE WHEN {% for j in range(1, i + 1) %}{{ ' AND ' if j > 1 else '' }}lag(dn, {{ j }}) OVER w = {{ 'prv' if j == 1 else 'lag(prv, ' ~ (j - 1) ~ ') OVER w' }}{% endfor %} THEN lag(prv, {{ i }}) OVER w END AS q{{ i }}, lag(ta, {{ i }}) OVER w AS t{{ i }}{% endfor %}
+
+FROM xon1 WINDOW w AS (PARTITION BY dev, det ORDER BY dn)
+-- @step xonf
+SELECT dev, det, dn, t0 AS ta FROM xong WHERE new AND q{{ N - 2 }} IS NOT NULL{% for i in range(N - 2) %}
+
+UNION ALL SELECT dev, det, q{{ i }}, t{{ i + 1 }} FROM xong WHERE new AND q{{ N - 2 }} IS NOT NULL AND q{{ N - 1 }} IS NULL{% endfor %}
+
+{% endif %}

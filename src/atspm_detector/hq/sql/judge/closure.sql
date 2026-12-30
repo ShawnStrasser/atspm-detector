@@ -4,7 +4,9 @@
    against the same clock hours on days of the same type (weekday / weekend).  Candidates: every near-zero run of >= 2
    judged hours, and the silent run; option closure_1h (note 154aa): also every near-zero run of >= 3 judged
    quarter-hours.  A silence that starts AND ends with a coordination pattern change (event 131) is a timing-plan switch.
-   -> xfc (xf + lc_d, lc_l), lcres (one row per closure / switch). #}
+   Option closure_own_usual (2026-12-30, with a past only; 11026 det 27, quiet every morning, was told closed): only at CLO.share or
+   less of the detector's own usual too.  Above it no row, and no silence or count drop for those hours.
+   -> xfc (xf + lc_d, lc_l), lcres (one row per closure / switch), LCA (with those above their own usual, far). #}
 {% import "_lib.sql" as lib with context %}
 {% import "adapters.sql" as ad with context %}
 {% set cls = T['cls']|values('fn, cl') %}
@@ -265,43 +267,81 @@ SELECT c.* EXCLUDE (a_ns, z_ns) FROM c
 WHERE c.switch OR NOT ({{ '' if LCF['all'] else "c.kind LIKE 'q%' AND " }}{{ bf }} {{ 'AND' if LCF['sides'] == 2 else 'OR' }} {{ af }}){% endset %}
 {% endif %}
 {% set cm = opt['closure_mates'] %}
--- @step {{ 'lcres0' if cm else 'lcres' }} mat
+{% set ou = LCA != 'lcres' %}
+{% if ou %}
+{# closure_own_usual: the candidates of the signals with a closure against their own usual: of each calendar day the median of the counts at
+   those hours over the past days of the same type (holiday_usual: the lower of the two types), the mostly silent days (under CLO.silent x its
+   CLO.days-th highest) left out, >= CLO.days days left; times the other phases' traffic (the reference detectors x) now / on those days.
+   A candidate with no usual: as without a past #}
+-- @step lcp mat
+{{ lib.by_day('(SELECT c.dev, c.det, c.kind, c.b0 AS a, least(c.b1, w.nb5) AS z, coalesce(r.gq, -1.0) AS gq FROM lcc c JOIN win w USING (dev) SEMI JOIN lcr s ON s.dev = c.dev LEFT JOIN lcr r USING (dev, det, kind))', 'c.dev, c.det, c.kind, c.gq, c.a, c.z') }}
+-- @step lcu mat
+SELECT * FROM (
+WITH y AS (SELECT p.dev, p.det, p.kind, p.gq, p.d, p.h0, p.h1, y.d AS pd, y.wk FROM lcp p JOIN opday y ON y.dev = p.dev AND (p.hol OR y.wk = p.wk)
+                AND {{ lib.upto('y.g', 'p.h1') }} - {{ lib.upto('y.g', 'p.h0') }} >= {{ (4 * OWN['cover'])|dbl }} * (p.h1 - p.h0)),
+o AS (SELECT y.dev, y.det, y.kind, y.d, y.pd, sum({{ lib.upto('q.c', 'y.h1') }} - {{ lib.upto('q.c', 'y.h0') }}) AS o
+      FROM y JOIN lcm m ON m.dev = y.dev AND m.det = y.det AND m.kind = y.kind AND m.gq = y.gq AND m.role = 'x'
+      JOIN opast q ON q.dev = y.dev AND q.det = m.m AND q.d = y.pd GROUP BY y.dev, y.det, y.kind, y.d, y.pd),
+v AS (SELECT *, nth_value(v, {{ CLO['days'] }}) OVER (PARTITION BY dev, det, kind, d, wk ORDER BY v DESC
+                                      ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING) AS top
+      FROM (SELECT y.dev, y.det, y.kind, y.d, y.wk, coalesce(o.o, 0) AS o, coalesce({{ lib.upto('q.c', 'y.h1') }} - {{ lib.upto('q.c', 'y.h0') }}, 0) AS v
+            FROM y LEFT JOIN opast q ON q.dev = y.dev AND q.det = y.det AND q.d = y.pd
+            LEFT JOIN o ON o.dev = y.dev AND o.det = y.det AND o.kind = y.kind AND o.d = y.d AND o.pd = y.pd)),
+u AS (SELECT dev, det, kind, d, wk, median(v) AS u, median(o) AS o FROM v WHERE v > 0 AND v >= {{ CLO['silent']|dbl }} * top
+      GROUP BY dev, det, kind, d, wk HAVING count(*) >= {{ CLO['days'] }}),
+m AS (SELECT dev, det, kind, d, min(u) AS u, arg_min(o, u) AS o FROM u GROUP BY dev, det, kind, d)
+SELECT dev, det, kind, sum(u) AS u, sum(o) AS o, count(*) AS n FROM m GROUP BY dev, det, kind)
+-- @step lcfar mat
+SELECT p.dev, p.det, p.kind, kz.cn - ka.cn > {{ CLO['share']|dbl }} * u.u * CASE WHEN u.o > {{ CLO['others'] }} THEN coalesce(x.n, 0) / u.o ELSE 1 END AS far
+FROM (SELECT dev, det, kind, a, z, count(*) AS n FROM lcp GROUP BY dev, det, kind, a, z) p JOIN lcu u ON u.dev = p.dev AND u.det = p.det AND u.kind = p.kind AND u.n = p.n
+JOIN k5 ka ON ka.dev = p.dev AND ka.det = p.det AND ka.k = p.a JOIN k5 kz ON kz.dev = p.dev AND kz.det = p.det AND kz.k = p.z
+LEFT JOIN (SELECT p.dev, p.det, p.kind, sum(kz.cn - ka.cn) AS n FROM (SELECT DISTINCT dev, det, kind, gq, a, z FROM lcp) p
+           JOIN lcm m ON m.dev = p.dev AND m.det = p.det AND m.kind = p.kind AND m.gq = p.gq AND m.role = 'x'
+           JOIN k5 ka ON ka.dev = p.dev AND ka.det = m.m AND ka.k = p.a JOIN k5 kz ON kz.dev = p.dev AND kz.det = m.m AND kz.k = p.z
+           GROUP BY p.dev, p.det, p.kind) x ON x.dev = p.dev AND x.det = p.det AND x.kind = p.kind
+{% endif %}
+-- @step {{ 'lcres0' if cm else LCA }} mat
 SELECT * FROM (
 WITH a AS ({{ a0 }})
-SELECT a.*, w.s_ns + a.b0 * {{ NS5 }} AS a_ns, least(w.s_ns + a.b1 * {{ NS5 }}, w.e_ns) AS z_ns{{ ', NULL::BIGINT AS lead' if cm else '' }}
-FROM a JOIN win w USING (dev)
+SELECT a.*, w.s_ns + a.b0 * {{ NS5 }} AS a_ns, least(w.s_ns + a.b1 * {{ NS5 }}, w.e_ns) AS z_ns{{ ', NULL::BIGINT AS lead' if cm else '' }}{{ ', NOT a.switch AND coalesce(f.far, false) AS far' if ou else '' }}
+FROM a JOIN win w USING (dev){{ ' LEFT JOIN lcfar f USING (dev, det, kind)' if ou else '' }}
 WHERE NOT EXISTS (SELECT 1 FROM a o WHERE o.dev = a.dev AND o.det = a.det AND o.kind <> a.kind AND o.switch = a.switch
                   AND {{ 'o.b0 < a.b1 AND o.b1 > a.b0' if q1h else 'o.b0 <= a.b0 AND o.b1 >= a.b1' }}
                   AND (o.b1 - o.b0 > a.b1 - a.b0 OR (o.b1 - o.b0 = a.b1 - a.b0 AND o.kind < a.kind))))
 {% if cm %}
 {# option closure_mates (user, 2026-11-30, 08165 P3: the advance's lane closure proven, the stop bar silent with it and
    no stop bar on P3 / P8 to take its traffic): a detector of the same phase silent or near zero at the same time as a
-   proven lane closure (not a plan switch) is in that closure, over the time they share; lead = the proven one #}
--- @step lcres mat
+   proven lane closure (not a plan switch) is in that closure, over the time they share; lead = the proven one.  closure_own_usual:
+   it too only at CLO.share or less of its own usual; the mate of one that is far is in no closure #}
+-- @step {{ LCA }} mat
 SELECT * FROM lcres0
 UNION ALL
 SELECT * FROM (
   SELECT c.dev, c.det, c.kind, r.gq, NULL::DOUBLE AS loss, NULL::DOUBLE AS gain, r.gainers, r.glab,
          greatest(c.b0, r.b0) AS b0, least(c.b1, r.b1) AS b1, false AS switch, NULL AS pat,
          w.s_ns + greatest(c.b0, r.b0) * {{ NS5 }} AS a_ns, least(w.s_ns + least(c.b1, r.b1) * {{ NS5 }}, w.e_ns) AS z_ns,
-         r.det::BIGINT AS lead
+         r.det::BIGINT AS lead{{ ', coalesce(f.far, false) AS far' if ou else '' }}
   FROM lcres0 r JOIN lcc rc ON rc.dev = r.dev AND rc.det = r.det AND rc.kind = r.kind
   JOIN lcc c ON c.dev = r.dev AND c.ph = rc.ph AND c.det <> r.det AND c.b0 < r.b1 AND c.b1 > r.b0
-  JOIN win w ON w.dev = r.dev
-  WHERE NOT r.switch
+  JOIN win w ON w.dev = r.dev{{ ' LEFT JOIN lcfar f ON f.dev = c.dev AND f.det = c.det AND f.kind = c.kind' if ou else '' }}
+  WHERE NOT r.switch{{ ' AND (coalesce(f.far, false) OR NOT r.far)' if ou else '' }}
     AND NOT EXISTS (SELECT 1 FROM lcres0 o WHERE o.dev = c.dev AND o.det = c.det AND o.b0 < r.b1 AND o.b1 > r.b0)
   QUALIFY row_number() OVER (PARTITION BY c.dev, c.det, r.det, r.b0
                              ORDER BY least(c.b1, r.b1) - greatest(c.b0, r.b0) DESC, c.kind) = 1)
 {% endif %}
+{% if ou %}
+-- @step lcres mat
+SELECT * EXCLUDE (far) FROM {{ LCA }} WHERE NOT far
+{% endif %}
 {# the silence / the count drop are explained when closures cover half of it; note 154n / 154o (mate_drop /
    count_rise): any overlap with a closure explains a run of hours against the phase mates (the closure is its
    near-zero core), and a detector with a timing-plan switch counts by the plan #}
-{% macro ov(p, who) %}(SELECT coalesce(sum(greatest(least(r.z_ns, x.{{ p }}_z * {{ NSH }}) - greatest(r.a_ns, x.{{ p }}_a * {{ NSH }}), 0)), 0) FROM lcres r WHERE r.dev = x.dev AND {{ who }}) > 0 OR EXISTS (SELECT 1 FROM lcres r WHERE r.dev = x.dev AND r.det = x.det AND r.switch){% endmacro %}
+{% macro ov(p, who) %}(SELECT coalesce(sum(greatest(least(r.z_ns, x.{{ p }}_z * {{ NSH }}) - greatest(r.a_ns, x.{{ p }}_a * {{ NSH }}), 0)), 0) FROM {{ LCA }} r WHERE r.dev = x.dev AND {{ who }}) > 0 OR EXISTS (SELECT 1 FROM {{ LCA }} r WHERE r.dev = x.dev AND r.det = x.det AND r.switch){% endmacro %}
 -- @step xfc mat
 SELECT x.* EXCLUDE (l0, l1),
-  EXISTS (SELECT 1 FROM lcres r WHERE r.dev = x.dev AND r.det = x.det AND x.drop_b1 > x.drop_b0
+  EXISTS (SELECT 1 FROM {{ LCA }} r WHERE r.dev = x.dev AND r.det = x.det AND x.drop_b1 > x.drop_b0
           AND least(r.b1, x.drop_b1) - greatest(r.b0, x.drop_b0) >= 0.5 * (x.drop_b1 - x.drop_b0)) AS lc_d,
-  coalesce(x.l1 > x.l0 AND (SELECT sum(greatest(least(r.b1, x.l1) - greatest(r.b0, x.l0), 0)) FROM lcres r
+  coalesce(x.l1 > x.l0 AND (SELECT sum(greatest(least(r.b1, x.l1) - greatest(r.b0, x.l0), 0)) FROM {{ LCA }} r
                             WHERE r.dev = x.dev AND r.det = x.det AND NOT r.switch) >= 0.5 * (x.l1 - x.l0), false) AS lc_l{% if opt['mate_drop'] or opt['count_rise'] %},
   coalesce({{ ov('md', 'r.det = x.det') }}, false) AS lc_md,
   coalesce({{ ov('mr', '(r.det = x.det OR list_contains(r.gainers, x.det))') }}, false) AS lc_mr{% endif %}

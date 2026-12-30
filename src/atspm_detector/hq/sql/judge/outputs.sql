@@ -79,7 +79,7 @@ FROM efl e GROUP BY e.dev, e.det
 -- @step silmore mat
 SELECT u.dev, u.det, u.a, u.z, u.lam FROM {{ SIL }} u JOIN xf x USING (dev, det) JOIN limits l USING (dev, det)
 JOIN win w USING (dev)
-WHERE u.lam >= l.lim_dropout AND NOT (u.a < x.drop_b1 AND u.z > x.drop_b0) {% if lc %}AND NOT EXISTS (SELECT 1 FROM lcres c WHERE c.dev = u.dev AND c.det = u.det AND least(c.z_ns, w.s_ns + u.z * {{ NS5 }}) - greatest(c.a_ns, w.s_ns + u.a * {{ NS5 }}) >= 0.5 * (u.z - u.a) * {{ NS5 }}){% endif %}
+WHERE u.lam >= l.lim_dropout AND NOT (u.a < x.drop_b1 AND u.z > x.drop_b0) {% if lc %}AND NOT EXISTS (SELECT 1 FROM {{ LCA }} c WHERE c.dev = u.dev AND c.det = u.det AND least(c.z_ns, w.s_ns + u.z * {{ NS5 }}) - greatest(c.a_ns, w.s_ns + u.a * {{ NS5 }}) >= 0.5 * (u.z - u.a) * {{ NS5 }}){% endif %}
 
   AND (u.lam >= 50 OR (SELECT count(*) FILTER (b.hr >= 21 OR b.hr < 5) FROM bins5 b
                        WHERE b.dev = u.dev AND b.b >= u.a AND b.b < u.z) < 0.8 * (u.z - u.a))
@@ -111,7 +111,7 @@ SELECT f.dev, f.det, f.key, f.ki,
   WHEN 'level' THEN {{ level }}
   WHEN 'rapid' THEN format('{:,} of {:,} ONs follow the previous ON within {:.2g} s ({:.0f} per 1,000; '
                            || 'limit {:.0f})', x.n_fast, x.N, x.gap_lim, x.fast_rate, l.lim_rapid)
-       || CASE WHEN x.pair_share >= 0.9 THEN '; counts each vehicle twice' ELSE '' END
+       {{ "|| CASE WHEN x.fn = 'Bike' THEN ', counting groups of " ~ BIKE_GROUP ~ " or more only' ELSE '' END " if opt['bike_groups'] else '' }}|| CASE WHEN x.pair_share >= 0.9 THEN '; counts each vehicle twice' ELSE '' END
        || CASE WHEN v.sev_rule = 'F' THEN ', spread evenly with traffic - flickers as vehicles pass, check zone setup'
                ELSE '' END
   WHEN 'spiky' THEN format('{:.0f} bursts{} in 10-min counts at 3 x its usual level or more (largest GEH {:.0f}); '

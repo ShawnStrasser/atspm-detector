@@ -194,7 +194,7 @@ LEFT JOIN (SELECT dev, det, v, max(lam) AS lam, first(a ORDER BY round(lam, 6) D
            FROM (SELECT r.*, s.n_on / greatest(r.s_tot - r.s_in, 1) * r.s_in AS lam FROM dcrs r JOIN dstat s USING (dev, det)
                  {{ lib.cap() }})
            WHERE lam > 0 GROUP BY dev, det, v) r1 ON r1.dev = c.dev AND r1.det = c.det AND r1.v = 1
-{% set chain = opt['signal_silent'] or opt['phase_drop'] or opt['silent_not_held'] or XC %}
+{% set chain = opt['signal_silent'] or opt['phase_drop'] or opt['silent_not_held'] or XC or UN %}
 {% set own = opt['own_history'] %}
 -- @step {{ 'xfa0' if own else 'xfa' if chain else 'xf' }} mat
 SELECT x.* REPLACE (

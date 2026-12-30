@@ -51,6 +51,14 @@ FROM (SELECT *, unnest(range(b0, b1 + 1))::INT AS b FROM o WHERE b1 > b0){% endm
 {% macro hm(ns, fmt='%a %H:%M') %}strftime(make_timestamp(({{ ns }}) // 1000), '{{ fmt }}'){% endmacro %}
 {# seconds from the window start t -> epoch ns #}
 {% macro at_ns(t) %}w.s_ns + round(({{ t }}) * 1e9)::BIGINT{% endmacro %}
+{# the list l (values before hour 0 .. 24) at hour h, straight between the hours #}
+{% macro upto(l, h) %}({{ l }}[floor({{ h }})::INT + 1] + ({{ h }} - floor({{ h }})) * ({{ l }}[least(floor({{ h }})::INT + 2, 25)] - {{ l }}[floor({{ h }})::INT + 1])){% endmacro %}
+{# the stretches of src (dev, a and z in 5-min bins of the window) cut at midnight: cols, the calendar day d, its hours h0 to h1, wk a weekend, hol a
+   holiday or the day before one #}
+{% macro by_day(src, cols) %}SELECT {{ cols }}, u.d, greatest(c.t0 - u.d * 24, 0) AS h0, least(c.t1 - u.d * 24, 24) AS h1,
+       isodow(make_timestamp(u.d * 86400000000)) >= 6 AS wk, {{ 'u.d IN ' ~ (HOL|intlist) if HOL else 'false' }} AS hol
+FROM (SELECT c.*, (w.s_ns + c.a * {{ NS5 }}) / {{ NSH }}::DOUBLE AS t0, (w.s_ns + c.z * {{ NS5 }}) / {{ NSH }}::DOUBLE AS t1 FROM {{ src }} c JOIN win w USING (dev)) c,
+     unnest(range(floor(c.t0 / 24)::BIGINT, ceil(c.t1 / 24)::BIGINT)) AS u(d){% endmacro %}
 {# {name}_1 .. {name}_n: src with k5's running sum col of detector who at each boundary column of bounds (_at) #}
 {% macro at(name, src, who, bounds, col) %}
 {% for b in bounds %}

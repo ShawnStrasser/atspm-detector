@@ -663,7 +663,7 @@ def test_guards():
 
 
 
-FINGERPRINT = "037dfcd80910dcfa"
+FINGERPRINT = "18900627008b3735"
 
 
 def test_extractor_fingerprint_is_pinned():

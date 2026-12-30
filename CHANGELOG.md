@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2.4.0 - each detector judged against its own past, detection replaced, stricter lane closures, bike groups
 
 **Health: a detector is also judged against its own past**
 
@@ -28,6 +28,18 @@
   no finding or was called silent; it is now stuck on, from the time of its ON (`open_before`). A store and `live` carry these ONs themselves, now also
   after the ON's own rows are trimmed.
 - New ped option `stop_open_on`: a button whose last event is an ON with no OFF is stuck on, never a sudden stop.
+
+**Health: lane closures against the detector's own usual, unused inputs, bike detectors**
+
+- `closure_own_usual` (needs a past): a lane closure is told only when the detector is at 15 % or less of its own usual for the same hours and day
+  type (mostly silent days left out, adjusted for the other phases' traffic) and the lane beside it gained. Above 15 % nothing is told for
+  those hours: no closure, no silence and no count drop. At 15 % or less with no gain beside it, it is a fault as before. With fewer than 3
+  usable past days: as without a past.
+- `unused_inputs` (needs a past): an input with no phase in the detectors table that never reached 30 counts in a day of the past 28 days is not
+  judged and has no row. A detector with a phase always is.
+- `bike_groups` (*): on a Bike detector, ONs that each come within 1 s of the last are one group; a group of up to 4 is one crossing, and only
+  groups of 5 or more count as too fast. A store or `live` state from before this version has no such groups for the hours it already holds:
+  a bike detector's too-fast actuations are counted from the update on.
 
 All these options are on; `options={"own_usual": False}` and so on turn each off. States of 2.2 and later load unchanged.
 

@@ -78,6 +78,11 @@ SELECT dev, det, s // {{ NSQ }} AS q, least((f - s) // 1000, 1000001) AS a, coun
 WHERE NOT multi AND NOT gap GROUP BY ALL
 -- @step xtkg
 SELECT dev, det, dn // {{ NSQ }} AS q, ta, tb, count(*) AS n FROM xtf WHERE tb IS NOT NULL GROUP BY ALL
+{% if opt['bike_groups'] %}
+{# health_tick_counts, on_group (option bike_groups): the ONs in groups of BIKE_GROUP or more with their ticks to the ON before #}
+-- @step xtkb
+SELECT dev, det, dn // {{ NSQ }} AS q, ta, count(*) AS n FROM xonf WHERE ta < {{ TFC }} GROUP BY ALL
+{% endif %}
 {# health_intervals hold: closed chains of >= 300 s not over a gap #}
 -- @step xhold
 SELECT dev, det, s, f, multi FROM xcc WHERE dur >= 300 AND NOT gap

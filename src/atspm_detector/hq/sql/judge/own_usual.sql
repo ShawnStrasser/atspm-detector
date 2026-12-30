@@ -1,5 +1,5 @@
 {# 2026-12-29 (options own_usual, holiday_usual, replaced; only with a past: judge/past.sql): the low-count claims that are no
-   fault leave the checks here, after every silence and count drop is known -> xf (src without them), silok / mhok / lvok
+   fault leave the checks here, after every silence and count drop is known -> last (src without them), silok / mhok / lvok
    (silall, mhrun, lvr without them), s1o (the stage-1 rows of the detectors without a known function).
    own_usual: a detector keeping >= OWN.share of its own usual, or whose usual there is under OWN.counts, is not failing.  Its
    usual: for each calendar day of the claim the median of its counts at those same hours over its past days of the same type
@@ -11,8 +11,6 @@
    replaced: at a signal whose detection was replaced in the window, silences that start or end within an hour of it, those of a new
    number from before it counted, and every comparison across it (of nights with days too); its past says nothing of what follows it. #}
 {% import "_lib.sql" as lib with context %}
-{# the list l (values before hour 0 .. 24) at hour h, straight between the hours #}
-{% macro at(l, h) %}({{ l }}[floor({{ h }})::INT + 1] + ({{ h }} - floor({{ h }})) * ({{ l }}[least(floor({{ h }})::INT + 2, 25)] - {{ l }}[floor({{ h }})::INT + 1])){% endmacro %}
 {% macro bin(h) %}((h.hid0 + {{ h }}) * {{ NSH }} - w.s_ns) // {{ NS5 }}{% endmacro %}
 {% set mhd = opt['mate_drop'] %}
 {% set s1 = '(SELECT * REPLACE (status_u AS status, hs_u AS hs, s_dropout_u AS s_dropout, s_stuck_u AS s_stuck) FROM stage1)' if opt['no_recovery_cap'] else 'stage1' %}
@@ -50,16 +48,13 @@ GROUP BY c.dev, c.det, c.kd, c.k
 {% if opt['own_usual'] %}
 {# each claim cut at midnight: its calendar days d, hours h0 to h1 #}
 -- @step ocp mat
-SELECT c.dev, c.det, c.kd, c.k, u.d, greatest(c.t0 - u.d * 24, 0) AS h0, least(c.t1 - u.d * 24, 24) AS h1,
-       isodow(make_timestamp(u.d * 86400000000)) >= 6 AS wk, {{ 'u.d IN ' ~ (HOL|intlist) if HOL else 'false' }} AS hol
-FROM (SELECT c.*, (w.s_ns + c.a * {{ NS5 }}) / {{ NSH }}::DOUBLE AS t0, (w.s_ns + c.z * {{ NS5 }}) / {{ NSH }}::DOUBLE AS t1 FROM oc c JOIN win w USING (dev)) c,
-     unnest(range(floor(c.t0 / 24)::BIGINT, ceil(c.t1 / 24)::BIGINT)) AS u(d)
+{{ lib.by_day('oc', 'c.dev, c.det, c.kd, c.k') }}
 {# its counts in those hours on each past day of the type, their median, and the claim's usual (n: its days that have one) #}
 -- @step ocu mat
 SELECT * FROM (
-WITH v AS (SELECT p.dev, p.det, p.kd, p.k, p.d, p.h0, y.wk, coalesce({{ at('q.c', 'p.h1') }} - {{ at('q.c', 'p.h0') }}, 0) AS v
+WITH v AS (SELECT p.dev, p.det, p.kd, p.k, p.d, p.h0, y.wk, coalesce({{ lib.upto('q.c', 'p.h1') }} - {{ lib.upto('q.c', 'p.h0') }}, 0) AS v
            FROM ocp p JOIN opday y ON y.dev = p.dev AND (p.hol OR y.wk = p.wk)
-                AND {{ at('y.g', 'p.h1') }} - {{ at('y.g', 'p.h0') }} >= {{ (4 * OWN['cover'])|dbl }} * (p.h1 - p.h0)
+                AND {{ lib.upto('y.g', 'p.h1') }} - {{ lib.upto('y.g', 'p.h0') }} >= {{ (4 * OWN['cover'])|dbl }} * (p.h1 - p.h0)
            LEFT JOIN opast q ON q.dev = p.dev AND q.det = p.det AND q.d = y.d),
 u AS (SELECT dev, det, kd, k, d, h0, wk, median(v) FILTER (v >= {{ OWN['broken']|dbl }} * q) AS u
       FROM (SELECT *, median(v) OVER (PARTITION BY dev, det, kd, k, d, h0, wk) AS q FROM v)
@@ -128,7 +123,7 @@ LEFT JOIN {% if opt['all_silences'] %}(SELECT dev, det, a, z, lam FROM silok WHE
 {% set sil %}CASE WHEN c.x THEN c.lam ELSE x.drop_lam END AS drop_lam, CASE WHEN c.x THEN c.a ELSE x.drop_b0 END AS drop_b0,
          CASE WHEN c.x THEN c.z ELSE x.drop_b1 END AS drop_b1,
          CASE WHEN c.x AND NOT x.drop_in_stuck THEN {{ lib.sc1('c.lam', '30.0', '100.0') }} ELSE x.s_dropout END AS s_dropout{% endset %}
--- @step xf mat
+-- @step {{ last }} mat
 SELECT x.* REPLACE ({{ sil }},
          CASE WHEN c.n THEN 0.0 ELSE x.geh_night END AS geh_night, CASE WHEN c.e THEN 0.0 ELSE x.geh_drop END AS geh_drop
 {% if opt['signal_silent'] %}         , x.sig_silent AND NOT coalesce(c.x, false) AS sig_silent

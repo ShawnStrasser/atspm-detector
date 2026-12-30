@@ -47,6 +47,7 @@ FROM outx0 o LEFT JOIN pmode p USING (dev, det)
 {# detectors without a known predicted function: the stage-1 checks as they are (pass-2 status) #}
 {% set s1 = '(SELECT * REPLACE (status_u AS status, hs_u AS hs, s_dropout_u AS s_dropout, s_stuck_u AS s_stuck) FROM stage1)' if opt['no_recovery_cap'] else 'stage1' %}
 {% set s1 = 's1o' if XC else s1 %}
+{% set s1 = '(SELECT * FROM ' ~ s1 ~ ' ANTI JOIN unused USING (dev, det))' if UN else s1 %}
 -- @step outf
 SELECT s.dev, s.det, s.status AS health_status, CASE WHEN s.status <> 'not_enough_data' THEN s.hs END AS health_score,
        'det ' || s.det || ': ' || CASE s.status
@@ -93,7 +94,7 @@ UNION ALL SELECT s.dev, s.det, 2, w.s_ns + s.drop_b0 * {{ NS5 }}, least(w.s_ns +
 -- @step cgrp
 SELECT dev, g, min(s) AS s0, first(dur ORDER BY s, dur) AS dur0, count(DISTINCT round_even(s / 60, 0)) AS k
 FROM (SELECT e.dev, e.s, e.dur, list_sort(list_distinct(list_append(coalesce(e.mates, []), e.det))) AS g
-      FROM efl e WHERE e.common)
+      FROM efl e {{ 'ANTI JOIN unused USING (dev, det) ' if UN else '' }}WHERE e.common)
 GROUP BY dev, g
 -- @step snote
 SELECT w.dev, array_to_string(list_filter([

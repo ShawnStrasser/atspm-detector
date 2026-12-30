@@ -1,16 +1,20 @@
 {# 2026-12-29: the vehicle detectors' own past for the judge (health(history=(counts, logged))), read once: the days before each
    signal's window (hq_wall), at most PAST_DAYS of them, without the days in hol (holidays) -> past (a detector's day with
    counts: c[k + 1] = its counts before hour k, 0-24), pday (a signal's day on which any detector counted: g the same of the
-   15-minute bins it logged), pgone.
+   15-minute bins it logged), pgone, pmax (a detector's most counts in one of the days, those in hol too).
    Context: counts, logged (tables or views), hol, days, replaced (None, or the limits health_duckdb.REPLACED). #}
 {% macro cum(agg, x, h) %}[{% for k in range(24) %}coalesce({{ agg }}({{ x }}) FILTER ({{ h }} < {{ k }}), 0), {% endfor %}{{ agg }}({{ x }})]::FLOAT[]{% endmacro %}
--- @step pcnt
+-- @step pcall
 SELECT w.DeviceId, p.Detector::INT AS det, epoch_us(p.TimeStamp::TIMESTAMP) // 86400000000 AS d,
        {{ cum('sum', 'p.Total', 'hour(p.TimeStamp::TIMESTAMP)') }} AS c
 FROM {{ counts }} p JOIN hq_wall w ON CAST(w.DeviceId AS VARCHAR) = CAST(p.DeviceId AS VARCHAR)
 WHERE p.Total > 0 AND p.TimeStamp::TIMESTAMP < make_timestamp(w.s_ns // 1000)
   AND p.TimeStamp::TIMESTAMP >= make_timestamp((w.s_ns // 86400000000000 - {{ days }}) * 86400000000)
-GROUP BY w.DeviceId, det, d{% if hol %} HAVING d NOT IN {{ hol|intlist }}{% endif %}
+GROUP BY w.DeviceId, det, d
+-- @step pmax
+SELECT DeviceId, det, max(c[25]) AS n FROM hq_pcall GROUP BY DeviceId, det
+-- @step pcnt
+SELECT * FROM hq_pcall{% if hol %} WHERE d NOT IN {{ hol|intlist }}{% endif %}
 
 -- @step pday
 SELECT l.DeviceId, l.d, isodow(make_timestamp(l.d * 86400000000)) >= 6 AS wk, {{ cum('count', 'l.q', 'l.h') }} AS g

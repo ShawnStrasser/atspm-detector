@@ -169,6 +169,26 @@ FROM (SELECT d.dev, d.det, d.dn,
       FROM hq_xde d LEFT JOIN hq_xrare r ON r.dev = d.dev AND r.det = d.det AND r.dn = d.dn WHERE d.eid = 82 AND d.old <> 1)
 WHERE ta < 8
 ),
+hq_xon1 AS MATERIALIZED (
+SELECT dev, det, dn, prv, round_even((dn - prv) / 1e8, 0)::INT AS ta, new FROM (
+  SELECT d.dev, d.det, d.dn, CASE WHEN d.pe = 82 THEN d.pdn WHEN d.pe = 81 AND d.ppe = 82 THEN d.p2dn
+                                     WHEN d.pe = 81 AND d.ppe = 81 THEN r.prv END AS prv, true AS new
+  FROM hq_xde d LEFT JOIN hq_xrare r ON r.dev = d.dev AND r.det = d.det AND r.dn = d.dn WHERE d.eid = 82 AND d.old = 0
+  UNION ALL
+  SELECT dev, det, dn, lag(dn) OVER (PARTITION BY dev, det ORDER BY dn), false
+  FROM (SELECT DISTINCT dev, par AS det, dn FROM hq_xcar WHERE cid IN (9202, 9203, 9221, 9222))) f
+WHERE round_even((dn - prv) / 1e8, 0) <= 10 AND EXISTS (SELECT 1 FROM hq_dcl c WHERE c.dev = f.dev AND c.det = f.det AND c.fn = 'Bike')
+),
+hq_xong AS MATERIALIZED (
+SELECT dev, det, dn, new, prv AS q0, ta AS t0, CASE WHEN lag(dn, 1) OVER w = prv THEN lag(prv, 1) OVER w END AS q1, lag(ta, 1) OVER w AS t1, CASE WHEN lag(dn, 1) OVER w = prv AND lag(dn, 2) OVER w = lag(prv, 1) OVER w THEN lag(prv, 2) OVER w END AS q2, lag(ta, 2) OVER w AS t2, CASE WHEN lag(dn, 1) OVER w = prv AND lag(dn, 2) OVER w = lag(prv, 1) OVER w AND lag(dn, 3) OVER w = lag(prv, 2) OVER w THEN lag(prv, 3) OVER w END AS q3, lag(ta, 3) OVER w AS t3, CASE WHEN lag(dn, 1) OVER w = prv AND lag(dn, 2) OVER w = lag(prv, 1) OVER w AND lag(dn, 3) OVER w = lag(prv, 2) OVER w AND lag(dn, 4) OVER w = lag(prv, 3) OVER w THEN lag(prv, 4) OVER w END AS q4, lag(ta, 4) OVER w AS t4
+FROM hq_xon1 WINDOW w AS (PARTITION BY dev, det ORDER BY dn)
+),
+hq_xonf AS (
+SELECT dev, det, dn, t0 AS ta FROM hq_xong WHERE new AND q3 IS NOT NULL
+UNION ALL SELECT dev, det, q0, t1 FROM hq_xong WHERE new AND q3 IS NOT NULL AND q4 IS NULL
+UNION ALL SELECT dev, det, q1, t2 FROM hq_xong WHERE new AND q3 IS NOT NULL AND q4 IS NULL
+UNION ALL SELECT dev, det, q2, t3 FROM hq_xong WHERE new AND q3 IS NOT NULL AND q4 IS NULL
+),
 hq_xov AS MATERIALIZED (
 WITH c AS (SELECT c.dev, c.det, greatest(c.s, l.l0) AS s, c.f, c.ctag, d.ph, l.lz
            FROM (SELECT dev, det, s, f, NULL::BIGINT AS ctag FROM hq_xcc WHERE NOT gap
@@ -286,6 +306,9 @@ WHERE NOT multi AND NOT gap GROUP BY ALL
 hq_xtkg AS (
 SELECT dev, det, dn // 900000000000 AS q, ta, tb, count(*) AS n FROM hq_xtf WHERE tb IS NOT NULL GROUP BY ALL
 ),
+hq_xtkb AS (
+SELECT dev, det, dn // 900000000000 AS q, ta, count(*) AS n FROM hq_xonf WHERE ta < 8 GROUP BY ALL
+),
 hq_xhold AS (
 SELECT dev, det, s, f, multi FROM hq_xcc WHERE dur >= 300 AND NOT gap
 ),
@@ -324,7 +347,8 @@ hq_health_tick_counts AS MATERIALIZED (
 SELECT w.DeviceId, r.det::SMALLINT AS Detector, make_timestamp_ns(w.s_ns + r.q * 900000000000) AS TimeStamp, r.Kind, r.a::INTEGER AS A,
        r.tb::SMALLINT AS B, r.n::INTEGER AS Count
 FROM (SELECT dev, det, q, 'on_us' AS Kind, a, NULL::INT AS tb, n FROM hq_xtko
-      UNION ALL SELECT dev, det, q, 'gap_pair', ta, tb, n FROM hq_xtkg) r JOIN hq_win w USING (dev)
+      UNION ALL SELECT dev, det, q, 'gap_pair', ta, tb, n FROM hq_xtkg
+      UNION ALL SELECT dev, det, q, 'on_group', ta, NULL, n FROM hq_xtkb) r JOIN hq_win w USING (dev)
 ),
 hq_health_intervals AS MATERIALIZED (
 SELECT w.DeviceId, r.Kind, r.ch::INTEGER AS Channel, make_timestamp_ns(w.s_ns + r.s) AS StartTime, make_timestamp_ns(w.s_ns + r.f) AS EndTime,
@@ -387,6 +411,10 @@ WHERE r.Kind = 'on_us' AND r.TimeStamp >= make_timestamp_ns(w.s_ns) AND r.TimeSt
 hq_rtkg AS (
 SELECT w.dev, r.Detector::INT AS det, (epoch_ns(r.TimeStamp) - w.s_ns) // 900000000000 AS q, r.A AS ta, r.B::INT AS tb, r.Count AS n
 FROM hq_health_tick_counts r JOIN hq_win w USING (DeviceId) WHERE r.Kind = 'gap_pair' AND r.TimeStamp >= make_timestamp_ns(w.s_ns) AND r.TimeStamp < make_timestamp_ns(w.e_ns)
+),
+hq_rtkb AS (
+SELECT w.dev, r.Detector::INT AS det, (epoch_ns(r.TimeStamp) - w.s_ns) // 900000000000 AS q, r.A AS ta, r.Count AS n
+FROM hq_health_tick_counts r JOIN hq_win w USING (DeviceId) WHERE r.Kind = 'on_group' AND r.TimeStamp >= make_timestamp_ns(w.s_ns) AND r.TimeStamp < make_timestamp_ns(w.e_ns)
 ),
 hq_rhold AS (
 SELECT w.dev, r.Channel AS det, (epoch_ns(r.StartTime) - w.s_ns) AS s, (epoch_ns(r.EndTime) - w.s_ns) AS f
@@ -1114,7 +1142,7 @@ LEFT JOIN hq_onmed m USING (dev, det)
 ),
 hq_tflim AS MATERIALIZED (
 SELECT dev, det, (CASE WHEN fn IN ('Count', 'Presence', 'Yellow_Red') THEN CAST(0.8 AS DOUBLE)
-                       ELSE CAST(0.6 AS DOUBLE) END) / ln1 AS lim FROM hq_dz
+                       ELSE CAST(0.6 AS DOUBLE) END) / ln1 AS lim, fn = 'Bike' AS bike FROM hq_dz
 ),
 hq_tf AS (
 SELECT o.dev, o.det, o.N, coalesce(k.nf, 0)::BIGINT AS n_fast, 1000.0 * coalesce(k.nf, 0)::BIGINT / greatest(o.N, 1) AS fast_rate,
@@ -1124,7 +1152,8 @@ JOIN hq_tflim z USING (dev, det)
 LEFT JOIN (SELECT k.dev, k.det, sum(k.n) FILTER (k.ta < z.lim * 10) AS nf,
                   sum(k.n) FILTER (k.ta < z.lim * 10 AND k.tb < 9) AS fx,
                   sum(k.n) FILTER (k.ta < z.lim * 10 AND k.tb < 9 AND NOT k.tb < z.lim * 10) AS px
-           FROM hq_tkg k JOIN hq_tflim z USING (dev, det) GROUP BY k.dev, k.det) k USING (dev, det)
+           FROM hq_tkg k JOIN hq_tflim z USING (dev, det) WHERE NOT z.bike GROUP BY k.dev, k.det
+           UNION ALL SELECT k.dev, k.det, sum(k.n), NULL, NULL FROM hq_rtkb k JOIN hq_tflim z USING (dev, det) WHERE z.bike AND k.ta < z.lim * 10 GROUP BY k.dev, k.det) k USING (dev, det)
 ),
 hq_phs3 AS MATERIALIZED (
 SELECT dev, ph FROM hq_p5 GROUP BY dev, ph HAVING sum(ngreen) >= 3
@@ -2542,7 +2571,7 @@ SELECT f.dev, f.det, f.key, f.ki,
                  x.exp_after, x.geh_drop) END
   WHEN 'rapid' THEN format('{:,} of {:,} ONs follow the previous ON within {:.2g} s ({:.0f} per 1,000; '
                            || 'limit {:.0f})', x.n_fast, x.N, x.gap_lim, x.fast_rate, l.lim_rapid)
-       || CASE WHEN x.pair_share >= 0.9 THEN '; counts each vehicle twice' ELSE '' END
+       || CASE WHEN x.fn = 'Bike' THEN ', counting groups of 5 or more only' ELSE '' END || CASE WHEN x.pair_share >= 0.9 THEN '; counts each vehicle twice' ELSE '' END
        || CASE WHEN v.sev_rule = 'F' THEN ', spread evenly with traffic - flickers as vehicles pass, check zone setup'
                ELSE '' END
   WHEN 'spiky' THEN format('{:.0f} bursts{} in 10-min counts at 3 x its usual level or more (largest GEH {:.0f}); '
@@ -2585,7 +2614,9 @@ GROUP BY dev, det
 hq_tfh AS (
 SELECT dev, det, h, sum(cf)::BIGINT AS cf, sum(ca)::BIGINT AS ca FROM (
   SELECT k.dev, k.det, k.q // 4 AS h, sum(k.n) FILTER (k.ta < z.lim * 10) AS cf, 0 AS ca
-  FROM hq_tkg k JOIN hq_tflim z USING (dev, det) GROUP BY k.dev, k.det, k.q // 4
+  FROM hq_tkg k JOIN hq_tflim z USING (dev, det) WHERE NOT z.bike GROUP BY k.dev, k.det, k.q // 4
+  UNION ALL
+  SELECT k.dev, k.det, k.q // 4, sum(k.n), 0 FROM hq_rtkb k JOIN hq_tflim z USING (dev, det) WHERE z.bike AND k.ta < z.lim * 10 GROUP BY k.dev, k.det, k.q // 4
   UNION ALL
   SELECT dev, det, b // 12, 0, sum(non) FROM hq_d5 GROUP BY dev, det, b // 12)
 GROUP BY dev, det, h HAVING sum(ca) > 0
@@ -2938,6 +2969,26 @@ FROM (SELECT d.dev, d.det, d.dn,
       FROM hq_xde d LEFT JOIN hq_xrare r ON r.dev = d.dev AND r.det = d.det AND r.dn = d.dn WHERE d.eid = 82 AND d.old <> 1)
 WHERE ta < 8
 ),
+hq_xon1 AS MATERIALIZED (
+SELECT dev, det, dn, prv, round_even((dn - prv) / 1e8, 0)::INT AS ta, new FROM (
+  SELECT d.dev, d.det, d.dn, CASE WHEN d.pe = 82 THEN d.pdn WHEN d.pe = 81 AND d.ppe = 82 THEN d.p2dn
+                                     WHEN d.pe = 81 AND d.ppe = 81 THEN r.prv END AS prv, true AS new
+  FROM hq_xde d LEFT JOIN hq_xrare r ON r.dev = d.dev AND r.det = d.det AND r.dn = d.dn WHERE d.eid = 82 AND d.old = 0
+  UNION ALL
+  SELECT dev, det, dn, lag(dn) OVER (PARTITION BY dev, det ORDER BY dn), false
+  FROM (SELECT DISTINCT dev, par AS det, dn FROM hq_xcar WHERE cid IN (9202, 9203, 9221, 9222))) f
+WHERE round_even((dn - prv) / 1e8, 0) <= 10 AND EXISTS (SELECT 1 FROM hq_dcl c WHERE c.dev = f.dev AND c.det = f.det AND c.fn = 'Bike')
+),
+hq_xong AS MATERIALIZED (
+SELECT dev, det, dn, new, prv AS q0, ta AS t0, CASE WHEN lag(dn, 1) OVER w = prv THEN lag(prv, 1) OVER w END AS q1, lag(ta, 1) OVER w AS t1, CASE WHEN lag(dn, 1) OVER w = prv AND lag(dn, 2) OVER w = lag(prv, 1) OVER w THEN lag(prv, 2) OVER w END AS q2, lag(ta, 2) OVER w AS t2, CASE WHEN lag(dn, 1) OVER w = prv AND lag(dn, 2) OVER w = lag(prv, 1) OVER w AND lag(dn, 3) OVER w = lag(prv, 2) OVER w THEN lag(prv, 3) OVER w END AS q3, lag(ta, 3) OVER w AS t3, CASE WHEN lag(dn, 1) OVER w = prv AND lag(dn, 2) OVER w = lag(prv, 1) OVER w AND lag(dn, 3) OVER w = lag(prv, 2) OVER w AND lag(dn, 4) OVER w = lag(prv, 3) OVER w THEN lag(prv, 4) OVER w END AS q4, lag(ta, 4) OVER w AS t4
+FROM hq_xon1 WINDOW w AS (PARTITION BY dev, det ORDER BY dn)
+),
+hq_xonf AS (
+SELECT dev, det, dn, t0 AS ta FROM hq_xong WHERE new AND q3 IS NOT NULL
+UNION ALL SELECT dev, det, q0, t1 FROM hq_xong WHERE new AND q3 IS NOT NULL AND q4 IS NULL
+UNION ALL SELECT dev, det, q1, t2 FROM hq_xong WHERE new AND q3 IS NOT NULL AND q4 IS NULL
+UNION ALL SELECT dev, det, q2, t3 FROM hq_xong WHERE new AND q3 IS NOT NULL AND q4 IS NULL
+),
 hq_xov AS MATERIALIZED (
 WITH c AS (SELECT c.dev, c.det, greatest(c.s, l.l0) AS s, c.f, c.ctag, d.ph, l.lz
            FROM (SELECT dev, det, s, f, NULL::BIGINT AS ctag FROM hq_xcc WHERE NOT gap
@@ -3055,6 +3106,9 @@ WHERE NOT multi AND NOT gap GROUP BY ALL
 hq_xtkg AS (
 SELECT dev, det, dn // 900000000000 AS q, ta, tb, count(*) AS n FROM hq_xtf WHERE tb IS NOT NULL GROUP BY ALL
 ),
+hq_xtkb AS (
+SELECT dev, det, dn // 900000000000 AS q, ta, count(*) AS n FROM hq_xonf WHERE ta < 8 GROUP BY ALL
+),
 hq_xhold AS (
 SELECT dev, det, s, f, multi FROM hq_xcc WHERE dur >= 300 AND NOT gap
 ),
@@ -3093,7 +3147,8 @@ hq_health_tick_counts AS MATERIALIZED (
 SELECT w.DeviceId, r.det::SMALLINT AS Detector, make_timestamp_ns(w.s_ns + r.q * 900000000000) AS TimeStamp, r.Kind, r.a::INTEGER AS A,
        r.tb::SMALLINT AS B, r.n::INTEGER AS Count
 FROM (SELECT dev, det, q, 'on_us' AS Kind, a, NULL::INT AS tb, n FROM hq_xtko
-      UNION ALL SELECT dev, det, q, 'gap_pair', ta, tb, n FROM hq_xtkg) r JOIN hq_win w USING (dev)
+      UNION ALL SELECT dev, det, q, 'gap_pair', ta, tb, n FROM hq_xtkg
+      UNION ALL SELECT dev, det, q, 'on_group', ta, NULL, n FROM hq_xtkb) r JOIN hq_win w USING (dev)
 ),
 hq_health_intervals AS MATERIALIZED (
 SELECT w.DeviceId, r.Kind, r.ch::INTEGER AS Channel, make_timestamp_ns(w.s_ns + r.s) AS StartTime, make_timestamp_ns(w.s_ns + r.f) AS EndTime,
@@ -3156,6 +3211,10 @@ WHERE r.Kind = 'on_us' AND r.TimeStamp >= make_timestamp_ns(w.s_ns) AND r.TimeSt
 hq_rtkg AS (
 SELECT w.dev, r.Detector::INT AS det, (epoch_ns(r.TimeStamp) - w.s_ns) // 900000000000 AS q, r.A AS ta, r.B::INT AS tb, r.Count AS n
 FROM hq_health_tick_counts r JOIN hq_win w USING (DeviceId) WHERE r.Kind = 'gap_pair' AND r.TimeStamp >= make_timestamp_ns(w.s_ns) AND r.TimeStamp < make_timestamp_ns(w.e_ns)
+),
+hq_rtkb AS (
+SELECT w.dev, r.Detector::INT AS det, (epoch_ns(r.TimeStamp) - w.s_ns) // 900000000000 AS q, r.A AS ta, r.Count AS n
+FROM hq_health_tick_counts r JOIN hq_win w USING (DeviceId) WHERE r.Kind = 'on_group' AND r.TimeStamp >= make_timestamp_ns(w.s_ns) AND r.TimeStamp < make_timestamp_ns(w.e_ns)
 ),
 hq_rhold AS (
 SELECT w.dev, r.Channel AS det, (epoch_ns(r.StartTime) - w.s_ns) AS s, (epoch_ns(r.EndTime) - w.s_ns) AS f
@@ -3883,7 +3942,7 @@ LEFT JOIN hq_onmed m USING (dev, det)
 ),
 hq_tflim AS MATERIALIZED (
 SELECT dev, det, (CASE WHEN fn IN ('Count', 'Presence', 'Yellow_Red') THEN CAST(0.8 AS DOUBLE)
-                       ELSE CAST(0.6 AS DOUBLE) END) / ln1 AS lim FROM hq_dz
+                       ELSE CAST(0.6 AS DOUBLE) END) / ln1 AS lim, fn = 'Bike' AS bike FROM hq_dz
 ),
 hq_tf AS (
 SELECT o.dev, o.det, o.N, coalesce(k.nf, 0)::BIGINT AS n_fast, 1000.0 * coalesce(k.nf, 0)::BIGINT / greatest(o.N, 1) AS fast_rate,
@@ -3893,7 +3952,8 @@ JOIN hq_tflim z USING (dev, det)
 LEFT JOIN (SELECT k.dev, k.det, sum(k.n) FILTER (k.ta < z.lim * 10) AS nf,
                   sum(k.n) FILTER (k.ta < z.lim * 10 AND k.tb < 9) AS fx,
                   sum(k.n) FILTER (k.ta < z.lim * 10 AND k.tb < 9 AND NOT k.tb < z.lim * 10) AS px
-           FROM hq_tkg k JOIN hq_tflim z USING (dev, det) GROUP BY k.dev, k.det) k USING (dev, det)
+           FROM hq_tkg k JOIN hq_tflim z USING (dev, det) WHERE NOT z.bike GROUP BY k.dev, k.det
+           UNION ALL SELECT k.dev, k.det, sum(k.n), NULL, NULL FROM hq_rtkb k JOIN hq_tflim z USING (dev, det) WHERE z.bike AND k.ta < z.lim * 10 GROUP BY k.dev, k.det) k USING (dev, det)
 ),
 hq_phs3 AS MATERIALIZED (
 SELECT dev, ph FROM hq_p5 GROUP BY dev, ph HAVING sum(ngreen) >= 3
@@ -5311,7 +5371,7 @@ SELECT f.dev, f.det, f.key, f.ki,
                  x.exp_after, x.geh_drop) END
   WHEN 'rapid' THEN format('{:,} of {:,} ONs follow the previous ON within {:.2g} s ({:.0f} per 1,000; '
                            || 'limit {:.0f})', x.n_fast, x.N, x.gap_lim, x.fast_rate, l.lim_rapid)
-       || CASE WHEN x.pair_share >= 0.9 THEN '; counts each vehicle twice' ELSE '' END
+       || CASE WHEN x.fn = 'Bike' THEN ', counting groups of 5 or more only' ELSE '' END || CASE WHEN x.pair_share >= 0.9 THEN '; counts each vehicle twice' ELSE '' END
        || CASE WHEN v.sev_rule = 'F' THEN ', spread evenly with traffic - flickers as vehicles pass, check zone setup'
                ELSE '' END
   WHEN 'spiky' THEN format('{:.0f} bursts{} in 10-min counts at 3 x its usual level or more (largest GEH {:.0f}); '
@@ -5354,7 +5414,9 @@ GROUP BY dev, det
 hq_tfh AS (
 SELECT dev, det, h, sum(cf)::BIGINT AS cf, sum(ca)::BIGINT AS ca FROM (
   SELECT k.dev, k.det, k.q // 4 AS h, sum(k.n) FILTER (k.ta < z.lim * 10) AS cf, 0 AS ca
-  FROM hq_tkg k JOIN hq_tflim z USING (dev, det) GROUP BY k.dev, k.det, k.q // 4
+  FROM hq_tkg k JOIN hq_tflim z USING (dev, det) WHERE NOT z.bike GROUP BY k.dev, k.det, k.q // 4
+  UNION ALL
+  SELECT k.dev, k.det, k.q // 4, sum(k.n), 0 FROM hq_rtkb k JOIN hq_tflim z USING (dev, det) WHERE z.bike AND k.ta < z.lim * 10 GROUP BY k.dev, k.det, k.q // 4
   UNION ALL
   SELECT dev, det, b // 12, 0, sum(non) FROM hq_d5 GROUP BY dev, det, b // 12)
 GROUP BY dev, det, h HAVING sum(ca) > 0

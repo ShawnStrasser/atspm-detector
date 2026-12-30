@@ -87,12 +87,14 @@ LEFT JOIN onmed m USING (dev, det)
 {% endmacro %}
 {# too fast (today's tfo / tf): the limit per detector (0.8 s / lanes for stop-bar zones, else 0.6 s / lanes), every
    ON (N), the ONs under it, and of those with an ON after, the share whose next gap is not under it; per hour for the
-   periods (tfh, today's fh) #}
+   periods (tfh, today's fh).  Option bike_groups: of a Bike detector only the ONs in groups of BIKE_GROUP or more (rtkb); a smaller group
+   is one crossing #}
 {% set TF = LJ['too_fast'] %}
+{% set BG = opt['bike_groups'] %}
 {% macro tf() %}
 -- @step tflim mat
 SELECT dev, det, (CASE WHEN fn IN {{ TF['stopbar']|inlist }} THEN {{ TF['gap_s_stopbar']|dbl }}
-                       ELSE {{ TF['gap_s_other']|dbl }} END) / ln1 AS lim FROM dz
+                       ELSE {{ TF['gap_s_other']|dbl }} END) / ln1 AS lim{{ ", fn = 'Bike' AS bike" if BG else '' }} FROM dz
 -- @step tf
 SELECT o.dev, o.det, o.N, coalesce(k.nf, 0)::BIGINT AS n_fast, 1000.0 * coalesce(k.nf, 0)::BIGINT / greatest(o.N, 1) AS fast_rate,
        z.lim AS gap_lim, CASE WHEN k.fx > 0 THEN coalesce(k.px, 0)::BIGINT / k.fx::BIGINT END AS pair_share
@@ -101,13 +103,19 @@ JOIN tflim z USING (dev, det)
 LEFT JOIN (SELECT k.dev, k.det, sum(k.n) FILTER (k.ta < z.lim * 10) AS nf,
                   sum(k.n) FILTER (k.ta < z.lim * 10 AND k.tb < 9) AS fx,
                   sum(k.n) FILTER (k.ta < z.lim * 10 AND k.tb < 9 AND NOT k.tb < z.lim * 10) AS px
-           FROM tkg k JOIN tflim z USING (dev, det) GROUP BY k.dev, k.det) k USING (dev, det)
+           FROM tkg k JOIN tflim z USING (dev, det){{ ' WHERE NOT z.bike' if BG else '' }} GROUP BY k.dev, k.det{% if BG %}
+
+           UNION ALL SELECT k.dev, k.det, sum(k.n), NULL, NULL FROM rtkb k JOIN tflim z USING (dev, det) WHERE z.bike AND k.ta < z.lim * 10 GROUP BY k.dev, k.det{% endif %}) k USING (dev, det)
 {% endmacro %}
 {% macro tfh() %}
 -- @step tfh
 SELECT dev, det, h, sum(cf)::BIGINT AS cf, sum(ca)::BIGINT AS ca FROM (
   SELECT k.dev, k.det, k.q // 4 AS h, sum(k.n) FILTER (k.ta < z.lim * 10) AS cf, 0 AS ca
-  FROM tkg k JOIN tflim z USING (dev, det) GROUP BY k.dev, k.det, k.q // 4
+  FROM tkg k JOIN tflim z USING (dev, det){{ ' WHERE NOT z.bike' if BG else '' }} GROUP BY k.dev, k.det, k.q // 4
+{% if BG %}
+  UNION ALL
+  SELECT k.dev, k.det, k.q // 4, sum(k.n), 0 FROM rtkb k JOIN tflim z USING (dev, det) WHERE z.bike AND k.ta < z.lim * 10 GROUP BY k.dev, k.det, k.q // 4
+{% endif %}
   UNION ALL
   SELECT dev, det, b // 12, 0, sum(non) FROM d5 GROUP BY dev, det, b // 12)
 GROUP BY dev, det, h HAVING sum(ca) > 0

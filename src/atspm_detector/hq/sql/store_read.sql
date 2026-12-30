@@ -39,6 +39,11 @@ WHERE r.Kind = 'on_us' AND {{ inw('r.TimeStamp') }}
 -- @step rtkg
 SELECT w.dev, r.Detector::INT AS det, {{ at('r.TimeStamp') }} // {{ NSQ }} AS q, r.A AS ta, r.B::INT AS tb, r.Count AS n
 FROM {{ store }}health_tick_counts r JOIN win w USING (DeviceId) WHERE r.Kind = 'gap_pair' AND {{ inw('r.TimeStamp') }}
+{% if opt['bike_groups'] %}
+-- @step rtkb
+SELECT w.dev, r.Detector::INT AS det, {{ at('r.TimeStamp') }} // {{ NSQ }} AS q, r.A AS ta, r.Count AS n
+FROM {{ store }}health_tick_counts r JOIN win w USING (DeviceId) WHERE r.Kind = 'on_group' AND {{ inw('r.TimeStamp') }}
+{% endif %}
 -- @step rhold
 SELECT w.dev, r.Channel AS det, {{ at('r.StartTime') }} AS s, {{ at('r.EndTime') }} AS f
 FROM {{ store }}health_intervals r JOIN win w USING (DeviceId)

@@ -69,7 +69,7 @@ used: their share ran higher than the count zones' and did not track them. `to_a
 Each detector gets a status and findings in plain words, judged against what is normal for its type, on a window of
 30 minutes to 92 days. Checks: stuck on (also mostly ON for half an hour while its phase mates are not), counts fall,
 misses vehicles at night, busy at night, too fast / too many, spiky counts, no daily pattern, counts too high. Lane closures, timing plans and
-replaced detection are reported, not counted as faults.
+replaced detection are reported, not counted as faults. On a bike detector up to 4 ONs within 1 s of each other are one crossing, not too fast.
 Ped push buttons are judged the same way. Not field-verified.
 
 Nothing a signal logs while it is in flash is used, by any check or model: those hours read as a signal that logged
@@ -81,7 +81,7 @@ Optional inputs of `health` from before the window, each a table in your connect
 
 | Input | Columns | Used for |
 |---|---|---|
-| `history=("counts", "logged")` | counts: DeviceId, Detector, TimeStamp, Total (ON counts per 15 minutes or hour); logged: DeviceId, TimeStamp (the 15-minute bins the signal logged anything). 28 days | A detector near its own usual is not called silent or dropped; "no daily pattern" is told only when its nights are unusual for it; replaced detection |
+| `history=("counts", "logged")` | counts: DeviceId, Detector, TimeStamp, Total (ON counts per 15 minutes or hour); logged: DeviceId, TimeStamp (the 15-minute bins the signal logged anything). 28 days | A detector near its own usual is not called silent or dropped; "no daily pattern" is told only when its nights are unusual for it; replaced detection; a lane closure needs 15 % or less of the detector's own usual; an input with no phase that never reached 30 counts in a day is not judged |
 | `open_ons="table"` | DeviceId, DetectorType (`Vehicle` / `Ped`), Detector, TimeStamp of an ON that had no OFF when the window starts | Stuck on, when the ON came before the window |
 | `ped_history=("counts", "logged")` | counts: DeviceId, Input, TimeStamp, presses; logged as above. 28 days | A push button's sudden stop |
 | `holidays=[dates]` | | The days compared with the lower of the weekday and weekend usual, and the day before each. Default: US federal holidays, the day after Thanksgiving, 12/24 to 1/1 |

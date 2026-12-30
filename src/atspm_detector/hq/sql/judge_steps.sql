@@ -28,9 +28,12 @@
 {% endif %}
 {% include "judge/assemble.sql" %}
 {# the signal-wide checks rewrite the silence of xfa -> (xfs ->) xf; with a past, own_usual.sql then leaves out what is no
-   fault (-> xf) #}
+   fault; last, unused_inputs (2026-12-30, 2B024 det 33: dead for months, no phase): an input with no phase in the detectors table that never reached
+   UNUSED counts in a day of the past is not judged (-> xf, the detectors the verdict and the outputs see).  One with a phase always is: a
+   stuck detector has almost no counts either.  No past of the signal at all: judged #}
 {% set snh = opt['silent_not_held'] %}
-{% set xe = 'xfo' if XC else 'xf' %}
+{% set last = 'xfu' if UN else 'xf' %}
+{% set xe = 'xfo' if XC else last %}
 {% if opt['signal_silent'] %}
 {{ ss.signal_silent('xfa', 'xfs' if opt['phase_drop'] else 'xfh' if snh else xe) }}
 {% endif %}
@@ -43,6 +46,14 @@
 {% if XC %}
 {% set src = xe if snh or opt['signal_silent'] or opt['phase_drop'] else 'xfa' %}
 {% include "judge/own_usual.sql" %}
+{% endif %}
+{% if UN %}
+-- @step unused mat
+SELECT d.dev, d.det FROM dets d JOIN win w USING (dev) LEFT JOIN dcl c USING (dev, det)
+WHERE c.ph IS NULL AND EXISTS (SELECT 1 FROM @PMAX@ p WHERE p.DeviceId = w.DeviceId)
+  AND NOT EXISTS (SELECT 1 FROM @PMAX@ p WHERE p.DeviceId = w.DeviceId AND p.det = d.det AND p.n >= {{ UNUSED }})
+-- @step xf mat
+SELECT x.* FROM {{ last if XC or snh or opt['signal_silent'] or opt['phase_drop'] else 'xfa' }} x ANTI JOIN unused USING (dev, det)
 {% endif %}
 {% if opt['lane_closure'] %}
 {% include "judge/closure.sql" %}

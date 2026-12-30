@@ -4,7 +4,8 @@
    by an OFF / its last event (a chain still open).  Kept: everything from the last chain's start on, and when the last
    chain is a single ON the OFF and the ON before it (its too-fast ticks); of a run of ONs its first and last two, of a run
    of OFFs its last (a later event's look-backs reach the ON before it either way): at most 4 rows a detector.  no = ONs
-   from the end, ns = chain starts from the end.
+   from the end, ns = chain starts from the end.  9203: the ONs before its last one in the same group (each within 1 s of the next), at most
+   BIKE_GROUP - 1: a group goes on in the next chunk (detector.sql, xon1).
    9300-9302 each phase's colour piece.  9402 the signal's last allowed event.  9403 the first comms gap at or after the
    start of each chain or piece still open. #}
 -- @step ytail
@@ -21,7 +22,8 @@ WHERE (ns = 0 OR (eid = 82 AND p1 IS DISTINCT FROM 82 AND ns = 1) OR no <= 1 OR 
 -- @emit health_carry
 SELECT make_timestamp_ns({{ ORG }} + r.dn) AS TimeStamp, w.DeviceId, r.cid::SMALLINT AS EventId, r.par::INTEGER AS Parameter, true AS IsValid
 FROM (SELECT dev, dn, cid, det AS par FROM ytail
-      UNION ALL SELECT dev, a, 9300 + st, ph FROM xseg WHERE z IS NULL
+{% if opt['bike_groups'] %}{% for i in range(BIKE_GROUP - 1) %}      UNION ALL SELECT g.dev, g.q{{ i }}, 9203, g.det FROM xong g JOIN ytail y ON y.dev = g.dev AND y.det = g.det AND y.dn = g.dn AND y.cid IN (9221, 9222) WHERE g.q{{ i }} IS NOT NULL
+{% endfor %}{% endif %}      UNION ALL SELECT dev, a, 9300 + st, ph FROM xseg WHERE z IS NULL
       UNION ALL SELECT dev, lz, 9402, 0 FROM xlast
       UNION ALL SELECT DISTINCT dev, mk, 9403, 0
                 FROM (SELECT dev, mk FROM xoc UNION ALL SELECT dev, mk FROM xpc WHERE op AND st < 3) WHERE mk IS NOT NULL) r

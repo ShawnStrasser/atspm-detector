@@ -109,7 +109,7 @@ class JudgeRows:
 
 LIMITS_FINAL = """SELECT w.DeviceId, l.det, l.lim_stuck, l.bad_stuck, l.lim_dropout, l.bad_dropout, l.lim_rapid, l.bad_rapid, l.lim_volume, l.bad_volume,
        1.0 AS share
-FROM limits l JOIN win w USING (dev)"""
+FROM limits l SEMI JOIN xf USING (dev, det) JOIN win w USING (dev)"""
 
 
 def _check_name(store: str) -> str:
@@ -398,7 +398,7 @@ def _trim_devices(con, store: str, horizon: pd.Timedelta) -> None:
         for t, c in TRIM_DEVICE.items():
             keep = f" AND NOT {_ops(store)['still_on']}" if t == "health_ped_events" else ""
             con.execute(f"DELETE FROM {store}.{t} USING {P}tcut x WHERE {t}.DeviceId = x.DeviceId AND {t}.{c} < x.cut{keep}")
-        con.execute(f"""DELETE FROM {store}.health_carry WHERE EventId IN (9201, 9202, 9221) AND (DeviceId, Parameter) IN (
+        con.execute(f"""DELETE FROM {store}.health_carry WHERE EventId IN (9201, 9202, 9203, 9221) AND (DeviceId, Parameter) IN (
               SELECT h.DeviceId, h.Parameter FROM {store}.health_carry h JOIN {P}tcut x USING (DeviceId) WHERE h.EventId IN (9201, 9202, 9221, 9222)
               GROUP BY h.DeviceId, h.Parameter HAVING max(h.TimeStamp) < any_value(x.cut) - INTERVAL 1 MINUTE AND count(*) FILTER (h.EventId = 9222) = 0)""")
         con.execute(f"""DELETE FROM {store}.health_detector_phase USING {P}tcut x WHERE health_detector_phase.DeviceId = x.DeviceId
@@ -573,7 +573,7 @@ def judge_rows(con, detectors_table: str, *, store: str = "health_store", end=No
 def drop_replaced(con, store: str, findings) -> None:
     """the ONs left open on the numbers of a signal whose detection was replaced (findings.REPLACED) leave the store's carry: nothing will ever end them."""
     for d, t in findings.loc[findings["Label"] == F.REPLACED, ["DeviceId", "Start"]].itertuples(index=False):
-        con.execute(f"""DELETE FROM {store}.health_carry WHERE DeviceId = $1 AND EventId IN (9201, 9202, 9221, 9222, 9223) AND Parameter IN (
+        con.execute(f"""DELETE FROM {store}.health_carry WHERE DeviceId = $1 AND EventId IN (9201, 9202, 9203, 9221, 9222, 9223) AND Parameter IN (
               SELECT Parameter FROM {store}.health_carry WHERE DeviceId = $1 AND EventId IN (9201, 9202, 9221, 9222) GROUP BY Parameter
               HAVING max(TimeStamp) < $2::TIMESTAMP + INTERVAL 1 HOUR)""", [d, t])
 
