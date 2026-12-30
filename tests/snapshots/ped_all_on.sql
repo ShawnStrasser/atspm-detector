@@ -296,6 +296,7 @@ SELECT 'sudden stop' AS kind, s.dev, s.ch, floor(greatest(epoch(s.run_start), w.
        CASE WHEN s.others_exp >= 10.0 THEN s.others_obs / s.others_exp END AS others,
        (SELECT CASE arg_max(e.ev, e.ts) WHEN 90 THEN 'on' ELSE 'off' END FROM pq_ev e WHERE e.dev = s.dev AND e.p = s.ch AND e.ev IN (89, 90)
         AND e.ts < epoch(s.run_end)) AS last_ev,
+       (SELECT max(e.ts) FROM pq_ev e WHERE e.dev = s.dev AND e.p = s.ch AND e.ev IN (89, 90) AND e.ts < epoch(s.run_end)) AS last_ts,
        CASE WHEN EXISTS (SELECT 1 FROM pq_inp i WHERE i.dev = s.dev AND i.ch = s.ch AND i.ph IS NOT NULL) THEN
        (SELECT count(*) FROM pq_walk k JOIN pq_inp i ON i.dev = k.dev AND i.ph = k.ph
         WHERE i.dev = s.dev AND i.ch = s.ch AND k.t21 >= epoch(s.run_start) AND k.t21 < epoch(s.run_end)) END AS other

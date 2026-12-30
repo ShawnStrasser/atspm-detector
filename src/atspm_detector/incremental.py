@@ -396,7 +396,8 @@ def _trim_devices(con, store: str, horizon: pd.Timedelta) -> None:
                     FROM {store}.health_carry WHERE EventId IN (9401, 9402) GROUP BY DeviceId""")
     try:
         for t, c in TRIM_DEVICE.items():
-            con.execute(f"DELETE FROM {store}.{t} USING {P}tcut x WHERE {t}.DeviceId = x.DeviceId AND {t}.{c} < x.cut")
+            keep = f" AND NOT {_ops(store)['still_on']}" if t == "health_ped_events" else ""
+            con.execute(f"DELETE FROM {store}.{t} USING {P}tcut x WHERE {t}.DeviceId = x.DeviceId AND {t}.{c} < x.cut{keep}")
         con.execute(f"""DELETE FROM {store}.health_carry WHERE EventId IN (9201, 9202, 9221) AND (DeviceId, Parameter) IN (
               SELECT h.DeviceId, h.Parameter FROM {store}.health_carry h JOIN {P}tcut x USING (DeviceId) WHERE h.EventId IN (9201, 9202, 9221, 9222)
               GROUP BY h.DeviceId, h.Parameter HAVING max(h.TimeStamp) < any_value(x.cut) - INTERVAL 1 MINUTE AND count(*) FILTER (h.EventId = 9222) = 0)""")
@@ -453,7 +454,7 @@ def _judge_window(con, store: str, m: dict, end, horizon_days) -> tuple:
 def judge(con, detectors_table: str, *, store: str = "health_store", end=None, horizon_days=None, options: dict | None = None,
           max_events: int | None = 4_000_000, ped: bool | None = None, ped_options: dict | None = None, ped_assign: bool = False,
           ped_max_events: int | None = 3_000_000, summary: bool = False, outputs: tuple = ("tables",), workers: int = 1,
-          bin_minutes: int = 15, ped_history=None) -> HealthResult:
+          bin_minutes: int = 15, ped_history=None, history=None, holidays=None) -> HealthResult:
     """The health of the window [end - horizon, end) from the store, as health() gives it: r.findings, and with summary=True
     r.status.  end: on a quarter-hour and after every processed event; default the first quarter-hour after them (a window
     starting before the store's trim is refused).  horizon_days: None uses the store's.  ped: None follows the store; False
@@ -463,7 +464,8 @@ def judge(con, detectors_table: str, *, store: str = "health_store", end=None, h
     r.active and keeps it in the store's health_active (off until reviewed; hq/sql/findings/active.sql has the states); "bins" adds r.bins
     (bins.py): the bins of bin_minutes since the last judge that gave bins, up to the last whole bin before end, and the problems it is the first to find in the window's released bins, with
     their past TimeStamp; no bin, detector and label twice.  ped_history: (counts, logged), the ped option stop_history's earlier press counts
-    (judge_rows)."""
+    (judge_rows).  history, holidays: as health(), the vehicle detectors' own past.  An ON from before the window needs no open_ons: the store
+    knows it."""
     unknown = set(outputs) - set(OUTPUTS)
     if unknown:
         raise ValueError(f"unknown outputs {sorted(unknown)}: choose from {OUTPUTS}")
@@ -472,7 +474,7 @@ def judge(con, detectors_table: str, *, store: str = "health_store", end=None, h
     start, end = _judge_window(con, store, m, end, horizon_days)
     r = judge_rows(con, detectors_table, store=store, end=end, horizon_days=horizon_days, options=options, max_events=max_events,
                    ped=ped, ped_options=ped_options, ped_assign=ped_assign, ped_max_events=ped_max_events, workers=workers,
-                   ped_history=ped_history)
+                   ped_history=ped_history, history=history, holidays=holidays)
     with_status = summary or len(set(outputs) & {"15min", "active", "bins"}) > 0
     tabs = F.tables(con, r.detectors, r.periods, r.ped, r.ped_periods, r.windows, r.ped_windows, summary=with_status)
     findings, status = tabs if with_status else (tabs, None)
@@ -505,6 +507,7 @@ def judge(con, detectors_table: str, *, store: str = "health_store", end=None, h
             con.execute(f"DELETE FROM {store}.health_carry WHERE TimeStamp = ? AND DeviceId = ? AND EventId = ? AND Parameter = ?", [t, d, code, par])
         for t, d, code, par in add:
             con.execute(f"INSERT INTO {store}.health_carry VALUES (?, ?, ?, ?, true)", [t, d, code, par])
+        drop_replaced(con, store, findings)
         if out.active is not None:
             con.execute(f"DELETE FROM {store}.health_active")
             con.register(f"{P}active_in", out.active)
@@ -516,19 +519,21 @@ def judge(con, detectors_table: str, *, store: str = "health_store", end=None, h
 def judge_rows(con, detectors_table: str, *, store: str = "health_store", end=None, horizon_days=None, options: dict | None = None,
                periods: bool = True, max_events: int | None = 4_000_000, ped: bool | None = None, ped_options: dict | None = None,
                ped_assign: bool = False, ped_max_events: int | None = 3_000_000, workers: int = 1, limits: bool = False,
-               ped_history=None) -> JudgeRows:
+               ped_history=None, history=None, holidays=None) -> JudgeRows:
     """The per-detector rows judge() makes its tables from: health_duckdb.health()'s (detectors, periods; with periods=False the
     detectors only) and with ped on ped_health_duckdb.ped_health()'s (ped, ped_periods), with the windows they cover.  ped_history:
     (counts, logged), two tables or views of 15-minute press counts (DeviceId, Input, TimeStamp, presses) and logged bins (DeviceId,
-    TimeStamp) from before the window, for the ped option stop_history (ped_health_duckdb.ped_health history=)."""
+    TimeStamp) from before the window, for the ped option stop_history (ped_health_duckdb.ped_health history=).  history, holidays: the vehicle
+    detectors' own past (health_duckdb.health)."""
     _check_name(store)
     opt = H._options(options)
     m = _meta(con, store)
     with_ped = _store_ped(m, True, store) if ped else (m.get("ped") == "True" and ped is None)
     start, end = _judge_window(con, store, m, end, horizon_days)
     job = workers > 1
-    q, groups = _judge_plan(con, detectors_table, store, start, end, opt, periods, max_events, job)
+    past = (history, holidays) if history else None
     try:
+        q, groups = _judge_plan(con, detectors_table, store, start, end, opt, periods, max_events, job, past)
         windows = con.execute(f'SELECT DeviceId, make_timestamp(s_ns::BIGINT // 1000) AS "start", '
                               f'make_timestamp(e_ns::BIGINT // 1000) AS "end" FROM {P}wall').df()
         finals = ([H.FINAL, H.PERIODS_FINAL] if periods else [H.FINAL]) + ([LIMITS_FINAL] if limits else [])
@@ -536,13 +541,15 @@ def judge_rows(con, detectors_table: str, *, store: str = "health_store", end=No
         nf = len(finals)
         if job and len(groups) > 1:
             res = _run.parallel(con, groups, None, detectors_table, (stmts, drops), nf, workers, store=store,
-                                store_tables=JUDGE_TABLES + (("health_ped_events",) if opt["preempt_holds"] else ()))
+                                store_tables=JUDGE_TABLES + (("health_ped_events",) if opt["preempt_holds"] else ()),
+                                extra=H.PAST_TABLES if past else ())
         else:
             if job:     # one group: this process, on the store's own rows
-                q, groups = _judge_plan(con, detectors_table, store, start, end, opt, periods, max_events)
+                q, groups = _judge_plan(con, detectors_table, store, start, end, opt, periods, max_events, past=past)
                 stmts, drops = q.script(finals)
             res = H._run_groups(con, q, stmts, drops, groups, nf)
     finally:
+        H._drop_past(con)
         con.execute(f"DROP TABLE IF EXISTS {P}wall")
     out = H._frames(res, periods)
     r = JudgeRows(*out, windows=windows) if periods else JudgeRows(out, windows=windows)
@@ -553,17 +560,30 @@ def judge_rows(con, detectors_table: str, *, store: str = "health_store", end=No
         log = f"{store}.health_ped_events"
         if not (ped_history and {**PH.OPT, **(ped_options or {})}.get("stop_history")):
             ped_history = None
-        p = PH.judge_log(con, log, start, end, periods, ped_max_events, ped_options, ped_assign, store=f"{store}.", history=ped_history)
+        carry = None
+        if {**PH.OPT, **(ped_options or {})}["stop_open_on"]:       # the buttons ON since before the window: the trim keeps that row
+            carry = F._ped_carry(con, f"""(SELECT DeviceId, 'Ped' AS DetectorType, Parameter AS Detector, max(TimeStamp) AS TimeStamp FROM {log}
+                WHERE EventId IN (89, 90) AND TimeStamp < TIMESTAMP '{start}' GROUP BY ALL HAVING max_by(EventId, (TimeStamp, EventId)) = 90)""", log, start, end)
+        p = PH.judge_log(con, log, start, end, periods, ped_max_events, ped_options, ped_assign, carry=carry, store=f"{store}.", history=ped_history)
         r.ped, r.ped_periods = p if periods else (p, None)
-        r.ped_windows = F.event_windows(con, log, start=start, end=end, ped=True, ped_hist=ped_history[0] if ped_history else None)
+        r.ped_windows = F.event_windows(con, log, start=start, end=end, ped=True, ped_hist=ped_history[0] if ped_history else None, ped_carry=carry)
     return r
 
 
+def drop_replaced(con, store: str, findings) -> None:
+    """the ONs left open on the numbers of a signal whose detection was replaced (findings.REPLACED) leave the store's carry: nothing will ever end them."""
+    for d, t in findings.loc[findings["Label"] == F.REPLACED, ["DeviceId", "Start"]].itertuples(index=False):
+        con.execute(f"""DELETE FROM {store}.health_carry WHERE DeviceId = $1 AND EventId IN (9201, 9202, 9221, 9222, 9223) AND Parameter IN (
+              SELECT Parameter FROM {store}.health_carry WHERE DeviceId = $1 AND EventId IN (9201, 9202, 9221, 9222) GROUP BY Parameter
+              HAVING max(TimeStamp) < $2::TIMESTAMP + INTERVAL 1 HOUR)""", [d, t])
+
+
 def _judge_plan(con, detectors_table: str, store: str, start, end, opt: dict, periods: bool, max_events: int | None,
-                job: bool = False) -> tuple:
+                job: bool = False, past: tuple | None = None) -> tuple:
     """the steps of a judge over [start, end) and its signal groups; the windows are in hq_wall (windows from the store,
     the same rules and groups as health(); a store's windows always start on the clock).  job: the steps read a copy of the
-    store's rows and of the detectors table in the job file of health_duckdb's workers (run.parallel)."""
+    store's rows and of the detectors table in the job file of health_duckdb's workers (run.parallel).  past: (history, holidays), the
+    detectors' own past, read into H.PAST_TABLES here."""
     cols = H._cols(con, detectors_table)
     probs, cfg = set(H.PROB.values()) <= cols, "configured_function" in cols
     sp = f"{store}."
@@ -573,10 +593,12 @@ def _judge_plan(con, detectors_table: str, store: str, start, end, opt: dict, pe
     con.execute(f"CREATE OR REPLACE TEMP TABLE {P}wall AS " + wq.text(
         "SELECT w.DeviceId, w.s_ns, w.e_ns, r.n FROM wsel w JOIN wraw r USING (DeviceId)"))
     groups = H._wall_groups(con, max_events, "clock")
+    hol = H._past(con, *past, opt) if past else ()
     q = _plan.Plan(P, opt)
-    q.subs.update({"@DETECTORS@": f"{P}job.detectors" if job else detectors_table, "@WINDOWS@": f"{P}wpart"})
+    q.subs.update({"@DETECTORS@": f"{P}job.detectors" if job else detectors_table, "@WINDOWS@": f"{P}wpart",
+                   **(H._past_subs(f"{P}job." if job else P) if past else {})})
     q.render("judge_store.sql", **H._context(opt, periods, True, None, None, probs, cfg, "clock", store=f"{P}job." if job else sp,
-                                             overlap=None))
+                                             overlap=None, past=past is not None, hol=hol))
     return q, groups
 
 

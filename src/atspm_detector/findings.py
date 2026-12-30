@@ -15,6 +15,8 @@ Findings: one row per finding, no row = no finding (FINDING_COLS).
   - Each period of the health rules is a row: Label = its condition, Confidence = its severity (0-1: 0.5 at the check's
     suspect limit, 0.8 at its bad limit; empty for lane closures and timing plans; 0 for the ped notes "omitted during
     preemption" and "call dropped").  A period that shares a check with other periods shares its Detail.
+  - "detection replaced" (option replaced) is a signal's, one row: Detector and Confidence empty, Start = when the new numbers began to
+    count, End = the window's end.  Information, as the closures.
   - A finding with no time of its own gets one row per calendar day of the window, Start and End being that day cut to
     the window.
   - So do the rows the rules give no severity for, with a fixed Confidence: borderline (watch) findings WATCH_CONFIDENCE
@@ -62,6 +64,7 @@ PIECES = (("Stuck on", "^held ON", "stuck on"), ("Stuck on", "^count zone ON", "
           ("", "^misses vehicles at night", "misses vehicles at night"), ("", "^its share", "counts dropped"))
 CLOSURES = ("Lane closure", "Timing plan")
 CLOSURE_KINDS = ("lane closure", "timing plan")
+REPLACED = "detection replaced"         # a signal's, Detector empty: information, as the closures
 # condition -> kinds of piece in order of preference: a silence of a detector rated only for its nights is told there
 KINDS = [[k, k, 1] for k in dict.fromkeys(p[2] for p in PIECES)] + [
     ["silent", "silent at night", 2], ["silent", "misses vehicles at night", 3]]
@@ -89,7 +92,7 @@ CONTEXT = dict(
                ("^switches ON together", "switches ON together with another input"), ("^ped in recall", "ped in recall"),
                ("^ped movement not checked", "ped movement not checked"), ("^its presses call no phase", "no ped movement")),
     PED_WAITS=(_ped.NOTE, "call dropped"),
-    CONFIG_LABEL="config note", SIGNAL_LABEL="signal note", TOO_FEW=TOO_FEW,
+    REPLACED=REPLACED, REPLACED_RX=f"^{REPLACED} at about ([0-9-]+ [0-9:]+)", CONFIG_LABEL="config note", SIGNAL_LABEL="signal note", TOO_FEW=TOO_FEW,
     NOTE_CONF=NOTE_CONFIDENCE, WATCH_CONF=WATCH_CONFIDENCE)
 
 FINDINGS_FINAL, STATUS_FINAL = (s for _, s, _ in _plan.steps(_render.render("findings/final.sql")))
@@ -197,15 +200,22 @@ def _finish(frame: pd.DataFrame, cols: list) -> pd.DataFrame:
 
 def event_windows(con, events_table: str = "events", detectors_table: str = "detectors", start=None, end=None,
                   windows_table: str | None = None, bin_origin: str = "window", ped: bool = False,
-                  ped_hist: str | None = None) -> pd.DataFrame:
+                  ped_hist: str | None = None, ped_carry: pd.DataFrame | None = None) -> pd.DataFrame:
     """Each signal's judged window (WINDOW_COLS), by the rules of the vehicle health (ped=True: of the ped health) on the same
     arguments.  ped=True gives only the signals with ped input events (ped_hist: and those with presses in that table of
-    earlier press counts, as the ped option stop_history judges them)."""
+    earlier press counts, as the ped option stop_history judges them; ped_carry: and those with a button ON from before it, ped_health
+    carry=)."""
     if ped:
-        sql = _plan.steps(_render.render("ped/windows.sql", E=events_table, start=start, end=end, CODES=_ped.CODES, carry=False,
+        sql = _plan.steps(_render.render("ped/windows.sql", E=events_table, start=start, end=end, CODES=_ped.CODES, carry=ped_carry is not None,
                                          hist=ped_hist))[0][1]
-        return con.execute(f'SELECT DeviceId, make_timestamp((s * 1e6)::BIGINT) AS "start", make_timestamp((e * 1e6)::BIGINT) AS "end" '
-                           f"FROM ({sql})").df()
+        if ped_carry is not None:
+            con.register("pq_carry", ped_carry)
+        try:
+            return con.execute(f'SELECT DeviceId, make_timestamp((s * 1e6)::BIGINT) AS "start", make_timestamp((e * 1e6)::BIGINT) AS "end" '
+                               f"FROM ({sql})").df()
+        finally:
+            if ped_carry is not None:
+                con.unregister("pq_carry")
     if windows_table is None:
         wq = _plan.Plan(_hq.PREFIX)
         wq.subs.update(_hq._subs(events_table, detectors_table, None))
@@ -224,7 +234,7 @@ def health(con, events_table: str = "events", detectors_table: str = "detectors"
            windows_table: str | None = None, max_events: int | None = 4_000_000,
            ped_max_events: int | None = 3_000_000, distinct: bool = True, options: dict | None = None,
            ped_options: dict | None = None, ped_assign: bool = False, workers: int = 1, bin_origin: str = "window",
-           ped_history=None, ped_config: str | None = None):
+           ped_history=None, ped_config: str | None = None, history=None, holidays=None, open_ons: str | None = None):
     """The health of the vehicle detectors and ped buttons of `events_table` on an existing DuckDB connection (nothing is
     copied out; a view of events is copied once into a temp file for both sides, local_events): the findings table
     (FINDING_COLS), or with summary=True (findings, status).
@@ -250,6 +260,12 @@ def health(con, events_table: str = "events", detectors_table: str = "detectors"
     ped_config        a saved ped configuration table or view (DeviceId, Detector = ped input, phase, function 'Ped' /
                       'Ped_Overlap', in_recall): used in place of the phase each button's presses show in the window
                       (ped_health_duckdb.ped_health config=)
+    history           (counts, logged): the vehicle detectors' own past, 15-minute or hourly ON counts (DeviceId, Detector,
+                      TimeStamp, Total) and the 15-minute bins the signal logged (DeviceId, TimeStamp) from the 28 days before the
+                      window, for the options own_usual, holiday_usual, replaced and flat_nights (health_duckdb.OPTIONS); None: off
+    holidays          the dates to read as holidays (option holiday_usual); None: the US list of holidays.py, []: none
+    open_ons          a table DeviceId, DetectorType ("Vehicle" or "Ped"), Detector, TimeStamp: the ONs from before the window that had no
+                      OFF by its start, so one that never ends is told stuck on (options open_before, ped stop_open_on)
     Events of a signal in flash are never used, by any check (flash.py)."""
     if not vehicle and ped is False:
         raise ValueError("vehicle=False and ped=False leave nothing to judge")
@@ -260,26 +276,39 @@ def health(con, events_table: str = "events", detectors_table: str = "detectors"
     with local_events(con, events_table) as table:      # one copy of a view for both sides (local_events)
         return _health(con, table, detectors_table, start, end, vehicle, ped, summary, windows_table, max_events,
                        ped_max_events, distinct, options, ped_options, ped_assign, workers, bin_origin, ped_history,
-                       ped_config)
+                       ped_config, history, holidays, open_ons)
 
 
 def _health(con, events_table, detectors_table, start, end, vehicle, ped, summary, windows_table, max_events,
-            ped_max_events, distinct, options, ped_options, ped_assign, workers, bin_origin, ped_history, ped_config):
+            ped_max_events, distinct, options, ped_options, ped_assign, workers, bin_origin, ped_history, ped_config, history, holidays,
+            open_ons):
     det = per = win = pin = ped_in = ped_per = None
     if ped is not False:
         if not (ped_history and {**_ped.OPT, **(ped_options or {})}.get("stop_history")):
             ped_history = None
-        pin = event_windows(con, events_table, start=start, end=end, ped=True, ped_hist=ped_history[0] if ped_history else None)
+        carry = _ped_carry(con, open_ons, events_table, start, end) if open_ons and {**_ped.OPT, **(ped_options or {})}["stop_open_on"] else None
+        pin = event_windows(con, events_table, start=start, end=end, ped=True, ped_hist=ped_history[0] if ped_history else None, ped_carry=carry)
         if len(pin):
             ped_in, ped_per = _ped.ped_health(con, events_table, start, end, periods=True, max_events=ped_max_events,
-                                              options=ped_options, assign=ped_assign, history=ped_history,
+                                              options=ped_options, assign=ped_assign, carry=carry, history=ped_history,
                                               config=ped_config)
     if vehicle:
         det, per = _hq.health(con, events_table, detectors_table, start, end, windows_table=windows_table,
                               max_events=max_events, distinct=distinct, options=options, periods=True, workers=workers,
-                              bin_origin=bin_origin)
+                              bin_origin=bin_origin, history=history, holidays=holidays, open_ons=open_ons)
         win = event_windows(con, events_table, detectors_table, start, end, windows_table, bin_origin)
     return tables(con, det, per, ped_in, ped_per, win, pin, summary=summary)
+
+
+def _ped_carry(con, open_ons: str, log: str, start=None, end=None) -> pd.DataFrame:
+    """the 'Ped' rows of open_ons as ped_health's carry, with the log's DeviceId: those of a button with no event in the window, still ON at its end
+    (of one that goes OFF in it, the judge knows that it was ON when the window started)."""
+    span = " AND ".join([f"Timestamp {o} TIMESTAMP '{pd.Timestamp(t)}'" for o, t in ((">=", start), ("<", end)) if t is not None] or ["true"])
+    return con.execute(f"""SELECT d.DeviceId, o.Detector::INT AS Input, max(o.TimeStamp::TIMESTAMP) AS t_on, NULL::INT AS Phase
+                           FROM {open_ons} o JOIN (SELECT DISTINCT DeviceId FROM {log}) d ON CAST(d.DeviceId AS VARCHAR) = CAST(o.DeviceId AS VARCHAR)
+                           WHERE o.DetectorType = '{PED}' AND NOT EXISTS (SELECT 1 FROM {log} e WHERE e.DeviceId = d.DeviceId AND e.EventId IN (89, 90)
+                                                                          AND e.Parameter = o.Detector AND {span})
+                           GROUP BY ALL""").df()
 
 
 def ped_health(con, events_table: str = "events", start=None, end=None, *, summary: bool = False,

@@ -492,6 +492,7 @@ SELECT dev, b FROM hq_rs5
 ),
 hq_dets AS MATERIALIZED (
 SELECT dev, det FROM hq_d5 GROUP BY dev, det HAVING sum(nev) > 0
+UNION SELECT c.dev, c.det FROM hq_fch c WHERE c.s < 0 AND NOT c.gap AND c.dur >= 300
 ),
 hq_occ5 AS (
 SELECT dev, det, b::BIGINT AS b, on_ns / 1e9 AS occ FROM hq_d5 WHERE on_ns IS NOT NULL
@@ -1773,15 +1774,22 @@ SELECT dev, det, list_avg(list(own ORDER BY hod) FILTER (hod >= 7 AND hod < 19))
        corr(own, ref) AS prof_corr, count(*) AS n_hod
 FROM r GROUP BY dev, det)
 ),
+hq_flatn AS MATERIALIZED (
+SELECT m.dev, m.det, count(DISTINCT n.d) AS nn, sum(m.M) AS nm
+FROM (SELECT b.dev, (w.s_ns + b.b * 300000000000) // 86400000000000 AS d FROM hq_bins5 b JOIN hq_win w USING (dev) WHERE b.cov AND b.hr >= 1 AND b.hr < 5
+      GROUP BY b.dev, d HAVING count(*) >= CAST(33.599999999999994 AS DOUBLE)) n
+JOIN hq_mh m ON m.dev = n.dev AND m.hid // 24 = n.d WHERE m.hid % 24 >= 1 AND m.hid % 24 < 5 GROUP BY m.dev, m.det
+),
 hq_flat AS MATERIALIZED (
-SELECT * FROM hq_flatm
+SELECT *, EXISTS (SELECT 1 FROM hq_flatn n WHERE n.dev = f.dev AND n.det = f.det AND n.nn >= 2 AND n.nm >= 10) AS told FROM hq_flatm f
+
 WHERE n_hod >= 20 AND rest_d >= 100 AND rest_n <= 0.3 * rest_d AND own_d >= 1.5 AND NOT qzone
   AND ((own_n >= 0.8 * own_d AND coalesce(own_n2, own_n) >= 0.8 * own_d AND coalesce(prof_corr, 0) < 0.6)
        OR (own_d < 30 AND own_n >= greatest(0.3, 2.5 * rest_n / rest_d) * own_d AND coalesce(prof_corr, 0) < 0.8))
 ),
 hq_xx AS MATERIALIZED (
 SELECT x.*, t.tod_z, t.tod_dph, t.tod_n_night, t.tod_r, t.tod_mate_r, t.tod_d0, t.tod_lz,
-f.det IS NOT NULL AS hq_flat, coalesce(f.det IS NOT NULL AND f.own_n > f.own_d, false) AS flat_nb, f.own_d AS flat_d, f.own_n AS flat_n, f.rest_d AS flat_rd, f.rest_n AS flat_rn, coalesce(fm.qzone, false) AS qzone,
+f.det IS NOT NULL AS hq_flat, coalesce(f.told, true) AS flat_told, coalesce(f.det IS NOT NULL AND f.own_n > f.own_d, false) AS flat_nb, f.own_d AS flat_d, f.own_n AS flat_n, f.rest_d AS flat_rd, f.rest_n AS flat_rn, coalesce(fm.qzone, false) AS qzone,
        x.fn = 'Count' AND (len(x.alts) = 0 OR list_has_all(['Count'], x.alts)) AND NOT x.c1 AS count_on_ok,
        x.c1 AS c1_pre, CASE WHEN x.c1 THEN 'C1' WHEN x.c2 THEN 'C2' ELSE '' END AS cfg,
        x.fn IN ('Advance', 'Count', 'Yellow_Red') AND NOT list_has_any(x.alts, ['Presence', 'Other', 'Mid']) AS noq,
@@ -1837,7 +1845,7 @@ hq_preS AS MATERIALIZED (
 SELECT x.dev, x.det, s.s_stuck_v AS v_stuck,
   CASE WHEN x.count_on_ok THEN greatest((CASE WHEN (coalesce(x.hi_min_c, 0)) IS NULL OR isnan(coalesce(x.hi_min_c, 0)) OR (l.lim_count_on) IS NULL OR isnan(l.lim_count_on) THEN NULL WHEN (coalesce(x.hi_min_c, 0)) < (l.lim_count_on) THEN 0.0 ELSE least(0.35 + 0.40 * greatest(((coalesce(x.hi_min_c, 0)) - (l.lim_count_on)) / greatest((l.bad_count_on) - (l.lim_count_on), 1e-9), 0.0), 1.0) END), coalesce(CASE WHEN x.fn <> 'Bike' AND x.mo_min IS NOT NULL THEN CASE WHEN coalesce(x.mo_nm, 0) = 0 THEN least((CASE WHEN (x.mo_min) IS NULL OR isnan(x.mo_min) OR (CAST(30.0 AS DOUBLE)) IS NULL OR isnan(CAST(30.0 AS DOUBLE)) THEN NULL WHEN (x.mo_min) < (CAST(30.0 AS DOUBLE)) THEN 0.0 ELSE least(0.35 + 0.40 * greatest(((x.mo_min) - (CAST(30.0 AS DOUBLE))) / greatest((CAST(60.0 AS DOUBLE)) - (CAST(30.0 AS DOUBLE)), 1e-9), 0.0), 1.0) END), CAST(0.5 AS DOUBLE)) ELSE (CASE WHEN (x.mo_min) IS NULL OR isnan(x.mo_min) OR (CAST(30.0 AS DOUBLE)) IS NULL OR isnan(CAST(30.0 AS DOUBLE)) THEN NULL WHEN (x.mo_min) < (CAST(30.0 AS DOUBLE)) THEN 0.0 ELSE least(0.35 + 0.40 * greatest(((x.mo_min) - (CAST(30.0 AS DOUBLE))) / greatest((CAST(60.0 AS DOUBLE)) - (CAST(30.0 AS DOUBLE)), 1e-9), 0.0), 1.0) END) END END, 0.0)) ELSE CASE WHEN x.fn <> 'Bike' AND x.mo_min IS NOT NULL THEN CASE WHEN coalesce(x.mo_nm, 0) = 0 THEN least((CASE WHEN (x.mo_min) IS NULL OR isnan(x.mo_min) OR (CAST(30.0 AS DOUBLE)) IS NULL OR isnan(CAST(30.0 AS DOUBLE)) THEN NULL WHEN (x.mo_min) < (CAST(30.0 AS DOUBLE)) THEN 0.0 ELSE least(0.35 + 0.40 * greatest(((x.mo_min) - (CAST(30.0 AS DOUBLE))) / greatest((CAST(60.0 AS DOUBLE)) - (CAST(30.0 AS DOUBLE)), 1e-9), 0.0), 1.0) END), CAST(0.5 AS DOUBLE)) ELSE (CASE WHEN (x.mo_min) IS NULL OR isnan(x.mo_min) OR (CAST(30.0 AS DOUBLE)) IS NULL OR isnan(CAST(30.0 AS DOUBLE)) THEN NULL WHEN (x.mo_min) < (CAST(30.0 AS DOUBLE)) THEN 0.0 ELSE least(0.35 + 0.40 * greatest(((x.mo_min) - (CAST(30.0 AS DOUBLE))) / greatest((CAST(60.0 AS DOUBLE)) - (CAST(30.0 AS DOUBLE)), 1e-9), 0.0), 1.0) END) END END END AS v_count_on,
   CASE WHEN x.fn = 'Bike' THEN NULL WHEN x.silent THEN 0.0 
-       WHEN x.drop_b1 - x.drop_b0 < 3 THEN least(x.sd, 0.5) ELSE x.sd END AS v_dropout,
+       WHEN x.sd IS NOT NULL AND x.drop_b1 - x.drop_b0 < 3 THEN least(x.sd, 0.5) ELSE x.sd END AS v_dropout,
   CASE WHEN x.fn = 'Bike' OR NOT x.geh_ok THEN NULL 
 WHEN x.geh_drop IS NOT NULL AND x.occ_own >= 3.0 AND x.occ_own >= 3.0 * coalesce(x.occ_mates, 1.0) THEN (CASE WHEN (x.geh_drop) IS NULL OR isnan(x.geh_drop) OR (l.lim_level) IS NULL OR isnan(l.lim_level) THEN NULL WHEN (x.geh_drop) < (l.lim_level) THEN 0.0 ELSE least(0.35 + 0.40 * greatest(((x.geh_drop) - (l.lim_level)) / greatest((l.bad_level) - (l.lim_level), 1e-9), 0.0), 1.0) END) WHEN x.occ_own >= 1.0 AND coalesce(x.occ_after, 0) >= 0.25 THEN 0.0
        WHEN x.geh_drop IS NOT NULL AND ((x.occ_mates IS NOT NULL AND x.occ_own / greatest(x.occ_mates, 1e-9) < 0.8)
@@ -1995,7 +2003,8 @@ SELECT x.* REPLACE (
     CASE WHEN m THEN c.drop_b1_c ELSE x.drop_b1 END AS drop_b1,
     CASE WHEN m THEN CASE WHEN x.drop_in_stuck THEN 0.0 WHEN x.drop_lam * c.drop_lam_c / c.drop_lam_chk < 30 THEN 0.0
                           ELSE 0.35 + 0.65 * least((x.drop_lam * c.drop_lam_c / c.drop_lam_chk - 30) / 70, 1) END
-         ELSE x.s_dropout END AS s_dropout)
+         ELSE x.s_dropout END AS s_dropout,
+    x.hq_flat AND x.flat_told AS hq_flat, CASE WHEN x.flat_told THEN x.tod_z END AS tod_z, x.flat_nb AND x.flat_told AS flat_nb)
 FROM (SELECT x.*, coalesce(c.n_dropped > 0 AND c.drop_lam_chk > 0, false) AS m FROM hq_xx x LEFT JOIN hq_dc c USING (dev, det)) x
 LEFT JOIN hq_dc c USING (dev, det)
 ),
@@ -2342,7 +2351,7 @@ SELECT dev, dn, 131 AS eid, par FROM hq_rplan
 ),
 hq_pchg AS MATERIALIZED (
 SELECT dev, dn, par FROM (
-  SELECT dev, dn, par, lag(par) OVER (PARTITION BY dev ORDER BY dn) AS prev FROM hq_ev131 WHERE eid = 131)
+  SELECT dev, dn, par, lag(par) OVER (PARTITION BY dev ORDER BY dn) AS prev FROM hq_ev131 WHERE eid = 131 AND par NOT IN (254, 255))
 WHERE prev IS NOT NULL AND par IS DISTINCT FROM prev
 ),
 hq_lcsw AS (
@@ -2411,7 +2420,7 @@ hq_finS AS MATERIALIZED (
 SELECT x.dev, x.det, s.s_stuck_v AS v_stuck,
   CASE WHEN x.count_on_ok THEN greatest((CASE WHEN (coalesce(x.hi_min_c, 0)) IS NULL OR isnan(coalesce(x.hi_min_c, 0)) OR (l.lim_count_on) IS NULL OR isnan(l.lim_count_on) THEN NULL WHEN (coalesce(x.hi_min_c, 0)) < (l.lim_count_on) THEN 0.0 ELSE least(0.35 + 0.40 * greatest(((coalesce(x.hi_min_c, 0)) - (l.lim_count_on)) / greatest((l.bad_count_on) - (l.lim_count_on), 1e-9), 0.0), 1.0) END), coalesce(CASE WHEN x.fn <> 'Bike' AND x.mo_min IS NOT NULL THEN CASE WHEN coalesce(x.mo_nm, 0) = 0 THEN least((CASE WHEN (x.mo_min) IS NULL OR isnan(x.mo_min) OR (CAST(30.0 AS DOUBLE)) IS NULL OR isnan(CAST(30.0 AS DOUBLE)) THEN NULL WHEN (x.mo_min) < (CAST(30.0 AS DOUBLE)) THEN 0.0 ELSE least(0.35 + 0.40 * greatest(((x.mo_min) - (CAST(30.0 AS DOUBLE))) / greatest((CAST(60.0 AS DOUBLE)) - (CAST(30.0 AS DOUBLE)), 1e-9), 0.0), 1.0) END), CAST(0.5 AS DOUBLE)) ELSE (CASE WHEN (x.mo_min) IS NULL OR isnan(x.mo_min) OR (CAST(30.0 AS DOUBLE)) IS NULL OR isnan(CAST(30.0 AS DOUBLE)) THEN NULL WHEN (x.mo_min) < (CAST(30.0 AS DOUBLE)) THEN 0.0 ELSE least(0.35 + 0.40 * greatest(((x.mo_min) - (CAST(30.0 AS DOUBLE))) / greatest((CAST(60.0 AS DOUBLE)) - (CAST(30.0 AS DOUBLE)), 1e-9), 0.0), 1.0) END) END END, 0.0)) ELSE CASE WHEN x.fn <> 'Bike' AND x.mo_min IS NOT NULL THEN CASE WHEN coalesce(x.mo_nm, 0) = 0 THEN least((CASE WHEN (x.mo_min) IS NULL OR isnan(x.mo_min) OR (CAST(30.0 AS DOUBLE)) IS NULL OR isnan(CAST(30.0 AS DOUBLE)) THEN NULL WHEN (x.mo_min) < (CAST(30.0 AS DOUBLE)) THEN 0.0 ELSE least(0.35 + 0.40 * greatest(((x.mo_min) - (CAST(30.0 AS DOUBLE))) / greatest((CAST(60.0 AS DOUBLE)) - (CAST(30.0 AS DOUBLE)), 1e-9), 0.0), 1.0) END), CAST(0.5 AS DOUBLE)) ELSE (CASE WHEN (x.mo_min) IS NULL OR isnan(x.mo_min) OR (CAST(30.0 AS DOUBLE)) IS NULL OR isnan(CAST(30.0 AS DOUBLE)) THEN NULL WHEN (x.mo_min) < (CAST(30.0 AS DOUBLE)) THEN 0.0 ELSE least(0.35 + 0.40 * greatest(((x.mo_min) - (CAST(30.0 AS DOUBLE))) / greatest((CAST(60.0 AS DOUBLE)) - (CAST(30.0 AS DOUBLE)), 1e-9), 0.0), 1.0) END) END END END AS v_count_on,
   CASE WHEN x.fn = 'Bike' THEN NULL WHEN x.silent THEN 0.0 WHEN x.lc_d THEN 0.0
-       WHEN x.drop_b1 - x.drop_b0 < 3 THEN least(x.sd, 0.5) ELSE x.sd END AS v_dropout,
+       WHEN x.sd IS NOT NULL AND x.drop_b1 - x.drop_b0 < 3 THEN least(x.sd, 0.5) ELSE x.sd END AS v_dropout,
   CASE WHEN x.fn = 'Bike' OR NOT x.geh_ok THEN NULL WHEN x.lc_l THEN 0.0
 WHEN x.geh_drop IS NOT NULL AND x.occ_own >= 3.0 AND x.occ_own >= 3.0 * coalesce(x.occ_mates, 1.0) THEN (CASE WHEN (x.geh_drop) IS NULL OR isnan(x.geh_drop) OR (l.lim_level) IS NULL OR isnan(l.lim_level) THEN NULL WHEN (x.geh_drop) < (l.lim_level) THEN 0.0 ELSE least(0.35 + 0.40 * greatest(((x.geh_drop) - (l.lim_level)) / greatest((l.bad_level) - (l.lim_level), 1e-9), 0.0), 1.0) END) WHEN x.occ_own >= 1.0 AND coalesce(x.occ_after, 0) >= 0.25 THEN 0.0
        WHEN x.geh_drop IS NOT NULL AND ((x.occ_mates IS NOT NULL AND x.occ_own / greatest(x.occ_mates, 1e-9) < 0.8)

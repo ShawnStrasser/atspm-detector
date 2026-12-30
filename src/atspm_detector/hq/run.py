@@ -57,13 +57,14 @@ def _bytes(s: str) -> float:
 
 
 def parallel(con, grp: list, events_table: str | None, detectors_table: str, script: tuple, nf: int, workers: int,
-             allowed: tuple = (), store: str = "", store_tables: tuple = ()) -> list:
+             allowed: tuple = (), store: str = "", store_tables: tuple = (), extra: tuple = ()) -> list:
     """health(workers=N): N worker processes (_worker) start while this connection copies the window's events (with
     their group), the windows and the detectors table once into a DuckDB file of the job directory (note 154ad: about
     half the time of a parquet copy partitioned by group); then each worker takes the groups in order, the next one
     nobody has taken.  script: (statements, drops) rendered for the job's tables (hq_events, hq_job.detectors; each worker puts its group's rows of hq_job.ev
     in place of hq_events).  A judge of a store (events_table None) copies the rows of store_tables of the store instead
-    (a store file open for writing cannot be opened by another process); its script reads them as hq_job.<table>.  The
+    (a store file open for writing cannot be opened by another process); its script reads them as hq_job.<table>.  extra: temp
+    tables of this connection (without their hq_), copied as hq_job.<name>.  The
     results come back pickled (each the worker's own .df(), so the dtypes are those of a run in this process) and are
     returned in group order."""
     setting = dict(con.execute("SELECT name, value FROM duckdb_settings() WHERE name IN ('threads', 'memory_limit', "
@@ -103,6 +104,8 @@ def parallel(con, grp: list, events_table: str | None, detectors_table: str, scr
                   AND e.Timestamp >= make_timestamp(w.s_ns // 1000) AND e.Timestamp <= make_timestamp(w.e_ns // 1000 + 1)
                   AND epoch_ns(e.Timestamp) >= w.s_ns AND epoch_ns(e.Timestamp) < w.e_ns""")
         con.execute(f"CREATE TABLE {PREFIX}job.detectors AS SELECT * FROM {detectors_table}")
+        for t in extra:
+            con.execute(f"CREATE TABLE {PREFIX}job.{t} AS SELECT * FROM {PREFIX}{t}")
         con.execute(f"DETACH {PREFIX}job")
         attached = False
         for p, _ in procs:          # go (a worker that already failed is reported below)

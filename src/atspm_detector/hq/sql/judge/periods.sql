@@ -56,7 +56,7 @@ runs_vol AS (SELECT dev, det, min(b) AS a, max(b) + 1 AS z FROM (SELECT dev, det
          WHERE r.f_night_drop AND r.silent_night
   {% if opt['all_silences'] %}UNION ALL SELECT r.dev, r.det, 2, w.s_ns + u.a * {{ NS5 }}, w.s_ns + u.z * {{ NS5 }}, 'silent', u.lam, l.lim_dropout, l.bad_dropout, NULL FROM r JOIN silmore u USING (dev, det) JOIN win w USING (dev) JOIN limits l USING (dev, det) WHERE r.f_dropout OR r.f_night_drop{% endif %}
 
-  {% if opt['drop_end'] %}UNION ALL SELECT r.dev, r.det, 4, (h.hid0 + u.ja) * {{ NSH }}, least((h.hid0 + u.jz) * {{ NSH }}, w.e_ns), 'counts dropped'{{ sc('level') }} FROM r JOIN lvr u USING (dev, det) JOIN win w USING (dev) JOIN (SELECT dev, min(hid) AS hid0 FROM hix GROUP BY dev) h USING (dev) WHERE r.f_level{{ ' AND NOT coalesce(r.v_lvl_md > r.v_lvl_old, false)' if opt['mate_drop'] else '' }}{% else %}UNION ALL SELECT r.dev, r.det, 4, epoch_ns(x.drop_t), coalesce(epoch_ns(x.drop_t2), w.e_ns), 'counts dropped'{{ sc('level') }} FROM r JOIN xf x USING (dev, det) JOIN win w USING (dev) WHERE r.f_level AND x.drop_t IS NOT NULL{% endif %}
+  {% if opt['drop_end'] %}UNION ALL SELECT r.dev, r.det, 4, (h.hid0 + u.ja) * {{ NSH }}, least((h.hid0 + u.jz) * {{ NSH }}, w.e_ns), 'counts dropped'{{ sc('level') }} FROM r JOIN {{ LVR }} u USING (dev, det) JOIN win w USING (dev) JOIN (SELECT dev, min(hid) AS hid0 FROM hix GROUP BY dev) h USING (dev) WHERE r.f_level{{ ' AND NOT coalesce(r.v_lvl_md > r.v_lvl_old, false)' if opt['mate_drop'] else '' }}{% else %}UNION ALL SELECT r.dev, r.det, 4, epoch_ns(x.drop_t), coalesce(epoch_ns(x.drop_t2), w.e_ns), 'counts dropped'{{ sc('level') }} FROM r JOIN xf x USING (dev, det) JOIN win w USING (dev) WHERE r.f_level AND x.drop_t IS NOT NULL{% endif %}
 
   UNION ALL SELECT r.dev, r.det, 5, w.s_ns + u.a * {{ NSH }}, least(w.s_ns + u.z * {{ NSH }}, w.e_ns), 'too-fast actuations'
          {{ sc('rapid') }} FROM r JOIN runs_fast u USING (dev, det) JOIN win w USING (dev) WHERE r.f_rapid
@@ -81,8 +81,8 @@ runs_vol AS (SELECT dev, det, min(b) AS a, max(b) + 1 AS z FROM (SELECT dev, det
          (SELECT max(o.g) FROM o10s o WHERE o.dev = u.dev AND o.det = u.det AND o.t >= u.a AND o.t < u.z AND o.sp),
          {{ P['geh']|dbl }}, {{ P['geh_big']|dbl }}, {{ spl }}
          FROM r JOIN spk_runs u USING (dev, det) JOIN win w USING (dev) WHERE r.f_spiky
-  {% if opt['mate_drop'] %}UNION ALL SELECT r.dev, r.det, 4, u.a * {{ NSH }}, least(u.z * {{ NSH }}, w.e_ns), 'counts dropped', u.rgeh, {{ g0 }}, {{ g1 }}, NULL FROM r JOIN mhrun u USING (dev, det) JOIN win w USING (dev) WHERE r.f_level AND coalesce(r.v_lvl_md > r.v_lvl_old, false) AND u.kind = 'drop' AND u.hours >= 2 AND u.rgeh >= {{ g0 }}
-  {% endif %}{% if opt['count_rise'] %}UNION ALL SELECT r.dev, r.det, 10, u.a * {{ NSH }}, least(u.z * {{ NSH }}, w.e_ns), 'counts too high', u.rgeh, {{ g0 }}, {{ g1 }}, NULL FROM r JOIN mhrun u USING (dev, det) JOIN win w USING (dev) WHERE r.f_rise AND u.kind = 'rise' AND u.hours >= 2 AND u.rgeh >= {{ g0 }}{% endif %}
+  {% if opt['mate_drop'] %}UNION ALL SELECT r.dev, r.det, 4, u.a * {{ NSH }}, least(u.z * {{ NSH }}, w.e_ns), 'counts dropped', u.rgeh, {{ g0 }}, {{ g1 }}, NULL FROM r JOIN {{ MHR }} u USING (dev, det) JOIN win w USING (dev) WHERE r.f_level AND coalesce(r.v_lvl_md > r.v_lvl_old, false) AND u.kind = 'drop' AND u.hours >= 2 AND u.rgeh >= {{ g0 }}
+  {% endif %}{% if opt['count_rise'] %}UNION ALL SELECT r.dev, r.det, 10, u.a * {{ NSH }}, least(u.z * {{ NSH }}, w.e_ns), 'counts too high', u.rgeh, {{ g0 }}, {{ g1 }}, NULL FROM r JOIN {{ MHR }} u USING (dev, det) JOIN win w USING (dev) WHERE r.f_rise AND u.kind = 'rise' AND u.hours >= 2 AND u.rgeh >= {{ g0 }}{% endif %}
 
   {% if lc %}UNION ALL SELECT dev, det, 9, a_ns, z_ns, CASE WHEN switch THEN 'timing plan' ELSE 'lane closure' END, NULL, NULL, NULL, NULL FROM lcres{% endif %}
 

@@ -9,6 +9,9 @@
 {% include "store_read.sql" %}
 {% include "finalize.sql" %}
 {{ ad.cov5() }}
+{% if PAST %}
+{% include "judge/past.sql" %}
+{% endif %}
 {{ ad.dets() }}
 {% include "judge/bins.sql" %}
 {% include "judge/stage1.sql" %}
@@ -24,16 +27,22 @@
 {% include "judge/mate_hours.sql" %}
 {% endif %}
 {% include "judge/assemble.sql" %}
-{# the signal-wide checks rewrite the silence of xfa -> (xfs ->) xf #}
+{# the signal-wide checks rewrite the silence of xfa -> (xfs ->) xf; with a past, own_usual.sql then leaves out what is no
+   fault (-> xf) #}
 {% set snh = opt['silent_not_held'] %}
+{% set xe = 'xfo' if XC else 'xf' %}
 {% if opt['signal_silent'] %}
-{{ ss.signal_silent('xfa', 'xfs' if opt['phase_drop'] else 'xfh' if snh else 'xf') }}
+{{ ss.signal_silent('xfa', 'xfs' if opt['phase_drop'] else 'xfh' if snh else xe) }}
 {% endif %}
 {% if opt['phase_drop'] %}
-{{ pd.phase_drop('xfs' if opt['signal_silent'] else 'xfa', 'xfh' if snh else 'xf') }}
+{{ pd.phase_drop('xfs' if opt['signal_silent'] else 'xfa', 'xfh' if snh else xe) }}
 {% endif %}
 {% if snh %}
-{{ sh.silent_held('xfh' if opt['signal_silent'] or opt['phase_drop'] else 'xfa', 'xf') }}
+{{ sh.silent_held('xfh' if opt['signal_silent'] or opt['phase_drop'] else 'xfa', xe) }}
+{% endif %}
+{% if XC %}
+{% set src = xe if snh or opt['signal_silent'] or opt['phase_drop'] else 'xfa' %}
+{% include "judge/own_usual.sql" %}
 {% endif %}
 {% if opt['lane_closure'] %}
 {% include "judge/closure.sql" %}

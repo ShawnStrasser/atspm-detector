@@ -59,8 +59,30 @@ SELECT dev, det, list_avg(list(own ORDER BY hod) FILTER (hod >= 7 AND hod < 19))
        avg(occ) FILTER (hod >= 7 AND hod < 19) AS occ_d, avg(occ) FILTER (hod >= 1 AND hod < 5) AS occ_n,
        corr(own, ref) AS prof_corr, count(*) AS n_hod
 FROM r GROUP BY dev, det)
+{% set FN = opt['flat_nights'] %}
+{% if FN %}
+{# 2026-12-29 (option flat_nights): the whole nights (01-05, FNL.cover of it covered) and the counts in them, and the night share
+   its own past days stay under (FLAT_NIGHTS), without the days it was itself broken: a night share over FNL.broken x its median day's, on
+   FNL.night counts an hour or more (a fault that lasts is told until it is most of the past).  A detector the shape fits but that is not told (flat.told) is not told busy at night for it either, and still is no mate's yardstick #}
+-- @step flatn mat
+SELECT m.dev, m.det, count(DISTINCT n.d) AS nn, sum(m.M) AS nm
+FROM (SELECT b.dev, (w.s_ns + b.b * {{ NS5 }}) // {{ DAYNS }} AS d FROM bins5 b JOIN win w USING (dev) WHERE b.cov AND b.hr >= 1 AND b.hr < 5
+      GROUP BY b.dev, d HAVING count(*) >= {{ (48 * FNL['cover'])|dbl }}) n
+JOIN mh m ON m.dev = n.dev AND m.hid // 24 = n.d WHERE m.hid % 24 >= 1 AND m.hid % 24 < 5 GROUP BY m.dev, m.det
+{% if PAST %}
+-- @step flatp mat
+SELECT dev, det, quantile_cont(s, {{ FNL['q']|dbl }}) FILTER (n < {{ FNL['night']|dbl }} OR s <= {{ FNL['broken']|dbl }} * md) AS share FROM (
+  SELECT q.dev, q.det, (q.c[6] - q.c[2]) / 4 AS n, n / ((q.c[20] - q.c[8]) / 12) AS s, median(s) OVER (PARTITION BY q.dev, q.det) AS md
+  FROM opast q JOIN opday p ON p.dev = q.dev AND p.d = q.d
+  WHERE p.g[6] - p.g[2] >= 15 AND p.g[20] - p.g[8] >= 45 AND q.c[20] > q.c[8])
+GROUP BY dev, det HAVING count(*) >= {{ FNL['days'] }}
+{% endif %}
+{% endif %}
 -- @step flat mat
-SELECT * FROM flatm
+SELECT *{% if FN %}, EXISTS (SELECT 1 FROM flatn n WHERE n.dev = f.dev AND n.det = f.det AND n.nn >= {{ FNL['nights'] }} AND n.nm >= {{ FNL['counts'] }}){% if PAST %}
+
+  AND NOT EXISTS (SELECT 1 FROM flatp p WHERE p.dev = f.dev AND p.det = f.det AND f.own_n <= p.share * f.own_d){% endif %} AS told{% endif %} FROM flatm{{ ' f' if FN else '' }}
+
 WHERE n_hod >= 20 AND rest_d >= 100 AND rest_n <= 0.3 * rest_d AND own_d >= 1.5 AND NOT qzone
   AND ((own_n >= 0.8 * own_d{{ ' AND coalesce(own_n2, own_n) >= 0.8 * own_d' if opt['flat_two_hours'] else '' }} AND coalesce(prof_corr, 0) < 0.6)
        OR (own_d < 30 AND own_n >= greatest(0.3, 2.5 * rest_n / rest_d) * own_d AND coalesce(prof_corr, 0) < 0.8))
@@ -68,7 +90,7 @@ WHERE n_hod >= 20 AND rest_d >= 100 AND rest_n <= 0.3 * rest_d AND own_d >= 1.5 
 {# Count zone held ON / extension; the queue excuse is never for a counting zone #}
 -- @step xx mat
 SELECT x.*, t.tod_z, t.tod_dph, t.tod_n_night, t.tod_r, t.tod_mate_r, t.tod_d0,{{ ' t.tod_lz,' if opt['busy_long_zone'] else '' }}
-       {% if opt['no_daily_pattern'] %}f.det IS NOT NULL AS flat,{{ ' coalesce(f.det IS NOT NULL AND f.own_n > f.own_d, false) AS flat_nb,' if opt['flat_busier_busy'] else '' }} f.own_d AS flat_d, f.own_n AS flat_n, f.rest_d AS flat_rd, f.rest_n AS flat_rn, coalesce(fm.qzone, false) AS qzone,{% else %}false AS flat, NULL::DOUBLE AS flat_d, NULL::DOUBLE AS flat_n, NULL::DOUBLE AS flat_rd, NULL::DOUBLE AS flat_rn, false AS qzone,{% endif %}
+       {% if opt['no_daily_pattern'] %}f.det IS NOT NULL AS flat,{{ ' coalesce(f.told, true) AS flat_told,' if FN else '' }}{{ ' coalesce(f.det IS NOT NULL AND f.own_n > f.own_d, false) AS flat_nb,' if opt['flat_busier_busy'] else '' }} f.own_d AS flat_d, f.own_n AS flat_n, f.rest_d AS flat_rd, f.rest_n AS flat_rn, coalesce(fm.qzone, false) AS qzone,{% else %}false AS flat, NULL::DOUBLE AS flat_d, NULL::DOUBLE AS flat_n, NULL::DOUBLE AS flat_rd, NULL::DOUBLE AS flat_rn, false AS qzone,{% endif %}
 
        x.fn = 'Count' AND (len(x.alts) = 0 OR list_has_all(['Count'], x.alts)) AND NOT x.c1 AS count_on_ok,
        x.c1 AS c1_pre, CASE WHEN x.c1 THEN 'C1' WHEN x.c2 THEN 'C2' ELSE '' END AS cfg,
@@ -172,7 +194,7 @@ LEFT JOIN (SELECT dev, det, v, max(lam) AS lam, first(a ORDER BY round(lam, 6) D
            FROM (SELECT r.*, s.n_on / greatest(r.s_tot - r.s_in, 1) * r.s_in AS lam FROM dcrs r JOIN dstat s USING (dev, det)
                  {{ lib.cap() }})
            WHERE lam > 0 GROUP BY dev, det, v) r1 ON r1.dev = c.dev AND r1.det = c.det AND r1.v = 1
-{% set chain = opt['signal_silent'] or opt['phase_drop'] or opt['silent_not_held'] %}
+{% set chain = opt['signal_silent'] or opt['phase_drop'] or opt['silent_not_held'] or XC %}
 {% set own = opt['own_history'] %}
 -- @step {{ 'xfa0' if own else 'xfa' if chain else 'xf' }} mat
 SELECT x.* REPLACE (
@@ -181,7 +203,8 @@ SELECT x.* REPLACE (
     CASE WHEN m THEN c.drop_b1_c ELSE x.drop_b1 END AS drop_b1,
     CASE WHEN m THEN CASE WHEN x.drop_in_stuck THEN 0.0 WHEN x.drop_lam * c.drop_lam_c / c.drop_lam_chk < 30 THEN 0.0
                           ELSE 0.35 + 0.65 * least((x.drop_lam * c.drop_lam_c / c.drop_lam_chk - 30) / 70, 1) END
-         ELSE x.s_dropout END AS s_dropout)
+         ELSE x.s_dropout END AS s_dropout{% if opt['no_daily_pattern'] and FN %},
+    x.flat AND x.flat_told AS flat, CASE WHEN x.flat_told THEN x.tod_z END AS tod_z{{ ', x.flat_nb AND x.flat_told AS flat_nb' if opt['flat_busier_busy'] else '' }}{% endif %})
 FROM (SELECT x.*, coalesce(c.n_dropped > 0 AND c.drop_lam_chk > 0, false) AS m FROM xx x LEFT JOIN dc c USING (dev, det)) x
 LEFT JOIN dc c USING (dev, det)
 {% if own %}

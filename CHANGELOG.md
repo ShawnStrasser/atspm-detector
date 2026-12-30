@@ -1,5 +1,36 @@
 # Changelog
 
+## Unreleased
+
+**Health: a detector is also judged against its own past**
+
+- New input `history=(counts, logged)` of `health()`, `health_duckdb.health()`, `incremental.judge()`: the detectors' 15-minute or hourly
+  counts and the bins the signal logged, from the 28 days before the window. `live_run` keeps them itself: a caller that gives `det_history=` ('' on
+  the first run) gets a new output table `hl_det` (about 500 rows a signal-day) to give back in the next runs. Without a past nothing changes but
+  the rules marked (*).
+- `own_usual`: no "silent", "counts dropped" or "misses vehicles at night" on a detector that has 60 % or more of its own usual counts
+  for the same hours and day type (weekday / weekend), or whose usual there is under 10 counts. The usual is the median of its past
+  days without those it was itself broken. A detector dead for weeks, or short of its phase mates at night for weeks, is told as before.
+- `holiday_usual`: on a holiday and the day before it the usual is the lower of the weekday and the weekend one. Holidays: US federal
+  holidays with their observed days, the day after Thanksgiving, 12/24 to 1/1 (`holidays.py`), or the caller's (`holidays=`).
+- `flat_nights` (*): "no daily pattern" needs two whole nights and 10 counts in them; with a past also a night share above
+  the detector's own past days', days it was itself broken left out. A detector that counted all night for most of the past weeks is no longer told.
+- `replaced`: when 5 or more detector numbers not used before start counting on one day, the detection was replaced. The signal gets one row,
+  label `detection replaced` (no `Detector`, no `Confidence`: information, like a lane closure), and no silences or count drops from it.
+
+**Health: flash is no timing plan (*)**
+
+- `flash_not_plan`: patterns 254 and 255 no longer explain a silence as a timing plan.
+
+**Health: an ON from before the window is stuck on (*)**
+
+- New input `open_ons=` of `health()`: the ONs from before the window with no OFF since. A detector held ON since before the window, with no event in it, had
+  no finding or was called silent; it is now stuck on, from the time of its ON (`open_before`). A store and `live` carry these ONs themselves, now also
+  after the ON's own rows are trimmed.
+- New ped option `stop_open_on`: a button whose last event is an ON with no OFF is stuck on, never a sudden stop.
+
+All these options are on; `options={"own_usual": False}` and so on turn each off. States of 2.2 and later load unchanged.
+
 ## 2.3.0 - long radar zones are no longer Presence, one health finding per fault, night findings on their nights
 
 The function model is retrained, with the phase, lanes and setback models refitted to go with it. 2.2.0 was not published

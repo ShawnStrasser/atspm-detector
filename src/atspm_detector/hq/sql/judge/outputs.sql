@@ -77,7 +77,7 @@ FROM efl e GROUP BY e.dev, e.det
 {% endif %}
 {% if opt['all_silences'] %}
 -- @step silmore mat
-SELECT u.dev, u.det, u.a, u.z, u.lam FROM silall u JOIN xf x USING (dev, det) JOIN limits l USING (dev, det)
+SELECT u.dev, u.det, u.a, u.z, u.lam FROM {{ SIL }} u JOIN xf x USING (dev, det) JOIN limits l USING (dev, det)
 JOIN win w USING (dev)
 WHERE u.lam >= l.lim_dropout AND NOT (u.a < x.drop_b1 AND u.z > x.drop_b0) {% if lc %}AND NOT EXISTS (SELECT 1 FROM lcres c WHERE c.dev = u.dev AND c.det = u.det AND least(c.z_ns, w.s_ns + u.z * {{ NS5 }}) - greatest(c.a_ns, w.s_ns + u.a * {{ NS5 }}) >= 0.5 * (u.z - u.a) * {{ NS5 }}){% endif %}
 

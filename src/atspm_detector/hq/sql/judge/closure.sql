@@ -200,6 +200,8 @@ WHERE rk = 1
 {# a coordination pattern change (131) within tol 5-min bins of both ends of a silence (note 154f: 5 min, user) #}
 {% set tol = 1 %}
 {% if opt['plan_switch'] %}
+{# 2026-12-29 (option flash_not_plan): the patterns of flash (FLASH_PATTERNS) are no timing plan: a silence in flash is none's #}
+{% set nofl = ' AND par NOT IN ' ~ (FLASHP|intlist) if opt['flash_not_plan'] else '' %}
 {{ ad.ev131() }}
 {% if opt['plan_real_change'] %}
 {# option plan_real_change (user, 2026-11-30, 2B346 det 63): only a real change of pattern counts -- a 131 logging the
@@ -208,7 +210,7 @@ WHERE rk = 1
    it started with stays in effect throughout) #}
 -- @step pchg mat
 SELECT dev, dn, par FROM (
-  SELECT dev, dn, par, lag(par) OVER (PARTITION BY dev ORDER BY dn) AS prev FROM ev131 WHERE eid = 131)
+  SELECT dev, dn, par, lag(par) OVER (PARTITION BY dev ORDER BY dn) AS prev FROM ev131 WHERE eid = 131{{ nofl }})
 WHERE prev IS NOT NULL AND par IS DISTINCT FROM prev
 -- @step lcsw
 SELECT c.dev, c.det, c.kind, first(p.par ORDER BY abs(p.dn // {{ NS5 }} - c.b0), p.dn, p.par) AS pat
@@ -220,8 +222,8 @@ GROUP BY c.dev, c.det, c.kind
 {% else %}
 -- @step lcsw
 SELECT c.dev, c.det, c.kind, first(p.par ORDER BY abs(p.dn // {{ NS5 }} - c.b0), p.dn, p.par) AS pat
-FROM lcc c JOIN ev131 p ON p.dev = c.dev AND p.eid = 131 AND abs(p.dn // {{ NS5 }} - c.b0) <= {{ tol }}
-WHERE c.kind = 'd' AND EXISTS (SELECT 1 FROM ev131 e WHERE e.dev = c.dev AND e.eid = 131 AND abs(e.dn // {{ NS5 }} - c.b1) <= {{ tol }})
+FROM lcc c JOIN ev131 p ON p.dev = c.dev AND p.eid = 131{{ nofl }} AND abs(p.dn // {{ NS5 }} - c.b0) <= {{ tol }}
+WHERE c.kind = 'd' AND EXISTS (SELECT 1 FROM ev131 e WHERE e.dev = c.dev AND e.eid = 131{{ nofl }} AND abs(e.dn // {{ NS5 }} - c.b1) <= {{ tol }})
 GROUP BY c.dev, c.det, c.kind
 {% endif %}
 {% else %}
@@ -240,7 +242,7 @@ SELECT NULL::INT AS dev, NULL::INT AS det, NULL::VARCHAR AS kind, NULL::INT AS p
    holds -- each not overlapping any closure / switch candidate of the detector (those are explained) #}
 -- @step lcfp mat
 {% if opt['all_silences'] %}
-SELECT u.dev, u.det, w.s_ns + u.a * {{ NS5 }} AS fa, w.s_ns + u.z * {{ NS5 }} AS fz FROM silall u JOIN limits l USING (dev, det) JOIN win w USING (dev) WHERE u.lam >= l.lim_dropout
+SELECT u.dev, u.det, w.s_ns + u.a * {{ NS5 }} AS fa, w.s_ns + u.z * {{ NS5 }} AS fz FROM {{ SIL }} u JOIN limits l USING (dev, det) JOIN win w USING (dev) WHERE u.lam >= l.lim_dropout
 UNION ALL
 {% endif %}
 SELECT x.dev, x.det, w.s_ns + x.drop_b0 * {{ NS5 }}, w.s_ns + x.drop_b1 * {{ NS5 }} FROM xf x JOIN limits l USING (dev, det)
@@ -250,7 +252,7 @@ SELECT e.dev, e.det, w.s_ns + round(e.s * 1e9)::BIGINT, w.s_ns + round(e.f * 1e9
 WHERE e.counted{% if opt['mate_drop'] %}
 
 UNION ALL
-SELECT dev, det, a * {{ NSH }}, z * {{ NSH }} FROM mhrun WHERE kind = 'drop' AND hours >= 2 AND rgeh >= {{ M['geh'][0]|dbl }}{% endif %}
+SELECT dev, det, a * {{ NSH }}, z * {{ NSH }} FROM {{ MHR }} WHERE kind = 'drop' AND hours >= 2 AND rgeh >= {{ M['geh'][0]|dbl }}{% endif %}
 
 {% set bf %}EXISTS (SELECT 1 FROM f WHERE f.dev = c.dev AND f.det = c.det AND f.fz <= c.a_ns AND (f.fz - 1) // {{ DAYNS }} = c.a_ns // {{ DAYNS }}){% endset %}
 {% set af %}EXISTS (SELECT 1 FROM f WHERE f.dev = c.dev AND f.det = c.det AND f.fa >= c.z_ns AND f.fa // {{ DAYNS }} = (c.z_ns - 1) // {{ DAYNS }}){% endset %}

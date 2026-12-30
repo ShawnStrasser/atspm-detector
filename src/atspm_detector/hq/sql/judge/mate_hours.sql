@@ -1,6 +1,7 @@
 {# note 154n (options mate_drop / count_rise, health_duckdb._mate_hours): hour-by-hour count drop / rise against each
    phase mate (complete hours; Bike detectors neither judged nor used) -> mhrun (every run of low / high hours) and
    mhbest (per detector its strongest drop and rise run). #}
+{% import "_lib.sql" as lib with context %}
 -- @step mhg mat
 SELECT m.dev, m.det, m.hid, x.hod, m.hid // 24 AS dy, m.M, m.O, z.ph
 FROM mh m JOIN hix x USING (dev, hid) JOIN dz z USING (dev, det)
@@ -104,8 +105,6 @@ SELECT d.dev, d.det, true AS mh_ok, r.hours AS md_h, r.rgeh AS md_geh, r.M / gre
        r.z AS md_z, r.M / (r.z - r.a) AS md_own, r.E / (r.z - r.a) AS md_exp,
        u.hours AS mr_h, u.rgeh AS mr_geh, u.M / greatest(u.E, 1e-9) AS mr_r, u.a AS mr_a, u.z AS mr_z
 FROM (SELECT DISTINCT dev, det FROM mhv) d
-LEFT JOIN (SELECT * FROM mhrun WHERE kind = 'drop' AND hours >= {{ M['hours'] }}
-             AND (O < {{ M['occ']|dbl }} * Oref OR M <= 0.1 * E)
-           QUALIFY row_number() OVER (PARTITION BY dev, det ORDER BY rgeh DESC, a) = 1) r USING (dev, det)
+LEFT JOIN ({{ lib.best_drop('mhrun') }}) r USING (dev, det)
 LEFT JOIN (SELECT * FROM mhrun WHERE kind = 'rise' AND hours >= {{ M['hours'] }}
            QUALIFY row_number() OVER (PARTITION BY dev, det ORDER BY rgeh DESC, a) = 1) u USING (dev, det)

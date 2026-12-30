@@ -44,7 +44,7 @@ SELECT DeviceId, det, {{ TOO_FEW|str }}, {{ NOTE_CONF|dbl }}, body FROM vbody WH
 UNION ALL
 SELECT DeviceId, NULL::BIGINT, CASE {% for rx, lab in SIGNAL_NOTES %}WHEN regexp_matches(part, {{ rx|str }}) THEN {{ lab|str }} {% endfor %}ELSE {{ SIGNAL_LABEL|str }} END,
        {{ NOTE_CONF|dbl }}, part
-FROM (SELECT DISTINCT DeviceId, unnest(string_split(sig, '; ')) AS part FROM vbody WHERE sig <> '')
+FROM (SELECT DISTINCT DeviceId, unnest(string_split(sig, '; ')) AS part FROM vbody WHERE sig <> '') WHERE NOT regexp_matches(part, {{ REPLACED_RX|str }})
 -- @step vrows
 SELECT DeviceId, 'Vehicle' AS DetectorType, det AS Detector, a AS "Start", z AS "End", what AS Label, sev AS Confidence, txt AS Detail
 FROM vdet WHERE NOT ww
@@ -54,6 +54,11 @@ FROM vdet p JOIN fdays d ON d.DeviceId = p.DeviceId AND d.DetectorType = 'Vehicl
 UNION ALL
 SELECT n.DeviceId, 'Vehicle', n.det, d.day_start, d.day_end, n.lab, n.conf, n.txt
 FROM vnote n JOIN fdays d ON d.DeviceId = n.DeviceId AND d.DetectorType = 'Vehicle'
+{# a replaced detection: information as a lane closure is (no Confidence), one row for the signal from its time to the window end #}
+UNION ALL
+SELECT p.DeviceId, 'Vehicle', NULL, regexp_extract(p.part, {{ REPLACED_RX|str }}, 1)::TIMESTAMP, w."end"::TIMESTAMP, {{ REPLACED|str }}, NULL, p.part
+FROM (SELECT DISTINCT DeviceId, unnest(string_split(sig, '; ')) AS part FROM vbody WHERE sig <> '') p
+JOIN @WIN@ w ON w.DeviceId = p.DeviceId AND w.DetectorType = 'Vehicle' WHERE regexp_matches(p.part, {{ REPLACED_RX|str }})
 -- @step vstat
 SELECT b.DeviceId, 'Vehicle' AS DetectorType, b.det AS Detector, d.day_date AS "Date", b.st AS Status
 FROM vbody b JOIN fdays d ON d.DeviceId = b.DeviceId AND d.DetectorType = 'Vehicle'

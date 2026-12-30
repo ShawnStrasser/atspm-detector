@@ -43,7 +43,12 @@ CREATE OR REPLACE TEMP TABLE {{ P }}uwp AS
 {{ watermarks('SELECT DeviceId, epoch_ns(Timestamp) AS ns FROM ' ~ P ~ 'uev', 9401) }}
 {# trim at the cut C (design 4.6).  A detector's carried history is dropped when all of it lies more than a minute before
    C and no chain is open: every comparison of an event with its neighbours is under a minute (the 0.1-s ticks, 1 s
-   between starts), and rows before C are trimmed anyway.  Colour pieces, the watermark and the markers stay. #}
+   between starts), and rows before C are trimmed anyway.  Colour pieces, the watermark and the markers stay.  A button's last
+   event stays while it is an ON (still_on): the judge knows it as an ON from before its window. #}
+{% set still_on %}(health_ped_events.EventId = 90 AND (health_ped_events.DeviceId, health_ped_events.Parameter, health_ped_events.TimeStamp) IN (
+  SELECT DeviceId, Parameter, max(TimeStamp) FROM {{ s }}health_ped_events WHERE EventId IN (89, 90) GROUP BY DeviceId, Parameter)){% endset %}
+-- @step still_on
+{{ still_on }}
 -- @step trim_signal
 DELETE FROM {{ s }}health_signal_5min WHERE TimeStamp < {{ cut|ts }}
 -- @step trim_detector
@@ -57,7 +62,7 @@ DELETE FROM {{ s }}health_tick_counts WHERE TimeStamp < {{ cut|ts }}
 -- @step trim_intervals
 DELETE FROM {{ s }}health_intervals WHERE EndTime < {{ cut|ts }}
 -- @step trim_ped
-DELETE FROM {{ s }}health_ped_events WHERE TimeStamp < {{ cut|ts }}
+DELETE FROM {{ s }}health_ped_events WHERE TimeStamp < {{ cut|ts }} AND NOT {{ still_on }}
 -- @step trim_log
 DELETE FROM {{ s }}health_log_15min WHERE TimeStamp < {{ cut|ts }}
 -- @step trim_carry

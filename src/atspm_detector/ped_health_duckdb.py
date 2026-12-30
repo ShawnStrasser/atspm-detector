@@ -99,7 +99,7 @@ walks is stuck), orphan_clearance (a ped clearance 22 or don't walk 23 whose wal
 a walk, from the phase's green just before it unless the phase's yellow came in between: then that green's start was
 lost too and the walk starts at the 22 / 23 itself: lost data never reads as a call that stood), log_gaps (a log gap or
 hole, or a log without any ped overlap walk, never makes a finding: see stuck on, never calls, call dropped), late_call
-(see call dropped), stop_test (sudden stop), walks_no_press (walks without presses; user review 2026-11-03), walks_bad (a long run of them is bad, ped_stop.NP_BAD_H; off: suspect however long), sustained_press (sustained pressing).
+(see call dropped), stop_test (sudden stop), stop_open_on (a sudden stop whose last event is an ON with no OFF is a stuck on), walks_no_press (walks without presses; user review 2026-11-03), walks_bad (a long run of them is bad, ped_stop.NP_BAD_H; off: suspect however long), sustained_press (sustained pressing).
 hold_join (stuck-on periods of an input at most 60 s apart are one hold: same inputs flagged, one period, its full length; the presses between them stay in every count).
 saved_only (on, user ruling 2026-11-30): with a saved configuration, a button's movement comes from it only; a button with no
 saved movement is not judged on its walks (no "never calls a walk") and gets the config note "no saved setting". The
@@ -154,7 +154,10 @@ OPT = {"regular_bad": True, "config_issue": True, "preempt_wait": True, "stuck_2
        "saved_only": True,
        # 2026-11-30 (on: 1 button in the network, 2B419 input 9, checked by hand): a button the movement model leaves with no movement calls a ped overlap whose
        # walk its idle presses bring far more surely than a random moment (ped_assign._walk_rule; e.g. 2B419 input 9)
-       "overlap_by_walks": True}
+       "overlap_by_walks": True,
+       # 2026-12-29 (approved by the owner, item 29: 2B093 button 6): a sudden stop whose last button event is an ON with no OFF is stuck on, also when its
+       # walks do not show it (the ON may be from before the window: carry); never told as a stop
+       "stop_open_on": True}
 # a preemption (user review 2026-10-29): from 102 / 105 to the first 104 / 110 / 111 of its number after it (Sep 2026:
 # 111 missing after 1,676 of 2,425 entries, the 104 is there); none logged: still on, at most 6 h; recovery 120 s as
 # the atspm package's phase-wait check (preempt_recovery_seconds)
@@ -258,6 +261,8 @@ def _reason(kind, g, registers, presence, opt=OPT, pre_any=True, stuck=False, un
     walks cannot be counted (no saved phase), told in place of a walk count."""
     if kind == "stuck on":
         r = g.loc[g.held.idxmax()]
+        if pd.notna(r.quiet_h):         # a sudden stop's (stop_open_on): no walks to count
+            return f"stuck ON: held {_dur(r.held)} (still ON when the log ends): an ON with no OFF from {_ts([r.a])[0]:%a %m-%d %H:%M}, no press since"
         before = bool(r.before)     # a numpy bool when only stuck rows came: "is True" would drop the "at least"
         end = (" (already ON when the log starts)" if before else "") + (" (still ON when the log ends)" if r.other else "")
         w = f"{int(r.n)} walk" + "s" * (int(r.n) != 1)
@@ -485,6 +490,21 @@ def _judge_log(con, log, start, end, periods, max_events, options, assign, carry
     return res
 
 
+def _open_stops(fnd: pd.DataFrame) -> pd.DataFrame:
+    """the sudden stops against the button's own weeks whose last button event is an ON with no OFF, as the stuck-on periods they are (stop_open_on); gone where
+    the stuck on check found the same ON."""
+    on = (fnd.kind == "sudden stop") & (fnd.last_ev == "on") & fnd.quiet_h.notna()
+    if not on.any():
+        return fnd
+    held = set(zip(fnd.dev[fnd.kind == "stuck on"], fnd.ch[fnd.kind == "stuck on"]))
+    s = fnd[on & ~pd.Series(list(zip(fnd.dev, fnd.ch)), index=fnd.index).isin(held)].copy()
+    walks = s.other.astype("Float64").to_numpy(float, na_value=float("nan"))      # none known: a button of no known movement
+    s["kind"], s["a"], s["n"], s["other"], s["before"], s["lim"] = "stuck on", s.last_ts, walks, 1, False, float(LIM["stuck_s"])
+    s["held"] = s.z.astype(float) - s.a.astype(float)
+    s["x"] = s.held / s.lim
+    return pd.concat([fnd[~on], s], ignore_index=True)
+
+
 def _join_holds(fnd: pd.DataFrame, gap_s: float) -> pd.DataFrame:
     """stuck-on periods of one input at most gap_s apart are one hold: the brief release between them is the fault, not a
     fix (hold_join).  Who is stuck does not change, only how long and how many periods it reads; a long hold that touches
@@ -518,7 +538,7 @@ def _assemble(T: dict, devs: pd.DataFrame, periods: bool, opt: dict = OPT):
         return (out, pd.DataFrame(columns=PERIOD_COLS)) if periods else out
     # every finding column, also when no finding of a kind that has it was made (each kind has its own columns)
     cols = ["kind", "dev", "ch", "day", "a", "z", "x", "n", "other", "held", "every_s", "lim", "pre_log", "chance_cap", "ended", "before", "last_ev", "walk_h",
-            "since", "quiet_h", "usual", "others"]
+            "since", "quiet_h", "usual", "others", "last_ts"]
     parts = [T[f] for f in _findings(opt) if not T[f].empty]
     fnd = pd.concat(parts, ignore_index=True).reindex(columns=cols) if parts else pd.DataFrame(columns=cols)
     # a button silent through the whole window has no presses to make an input row from: its stop against its own weeks
@@ -527,6 +547,8 @@ def _assemble(T: dict, devs: pd.DataFrame, periods: bool, opt: dict = OPT):
     gone = gone.loc[gone._merge == "left_only", ["dev", "ch"]].assign(presses=0, registers=False, type="unknown", cfg_recall=False, unsaved=False)
     if len(gone):
         inp = pd.concat([inp, gone], ignore_index=True)
+    if opt.get("stop_open_on"):
+        fnd = _open_stops(fnd)
     if opt.get("hold_join"):
         fnd = _join_holds(fnd, LIM["hold_gap_s"])
     pre_any, ov_any = not T["prelog"].empty, not T["ovlog"].empty

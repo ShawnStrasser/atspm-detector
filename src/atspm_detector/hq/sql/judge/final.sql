@@ -46,6 +46,7 @@ FROM outx0 o LEFT JOIN pmode p USING (dev, det)
 {% endif %}
 {# detectors without a known predicted function: the stage-1 checks as they are (pass-2 status) #}
 {% set s1 = '(SELECT * REPLACE (status_u AS status, hs_u AS hs, s_dropout_u AS s_dropout, s_stuck_u AS s_stuck) FROM stage1)' if opt['no_recovery_cap'] else 'stage1' %}
+{% set s1 = 's1o' if XC else s1 %}
 -- @step outf
 SELECT s.dev, s.det, s.status AS health_status, CASE WHEN s.status <> 'not_enough_data' THEN s.hs END AS health_score,
        'det ' || s.det || ': ' || CASE s.status
@@ -98,8 +99,8 @@ GROUP BY dev, g
 SELECT w.dev, array_to_string(list_filter([
   CASE WHEN t.dev IS NOT NULL THEN t.n_odd || ' of ' || t.n_ok || ' detectors at this signal had an unusual night on '
        || {{ lib.hm('t.d0', '%a %d %b') }} || ': a signal-wide event or an input change, not one bad detector' END,
-  c.txt{% if opt['signal_silent'] %}, CASE WHEN sr.dev IS NOT NULL THEN 'no detector logged an actuation ' || {{ lib.hm('w.s_ns + sr.a * ' ~ NS5) }} || '-' || {{ lib.hm('w.s_ns + sr.z * ' ~ NS5) }} || ' while the signal kept serving greens: all detector inputs lost (detector rack / cabinet)' END{% endif %}], lambda x: x IS NOT NULL), '; ') AS health_signal_note
-FROM win w LEFT JOIN todnote t USING (dev){{ ' LEFT JOIN sgr sr USING (dev)' if opt['signal_silent'] else '' }}
+  c.txt{% if opt['signal_silent'] %}, CASE WHEN sr.dev IS NOT NULL THEN 'no detector logged an actuation ' || {{ lib.hm('w.s_ns + sr.a * ' ~ NS5) }} || '-' || {{ lib.hm('w.s_ns + sr.z * ' ~ NS5) }} || ' while the signal kept serving greens: all detector inputs lost (detector rack / cabinet)' END{% endif %}{% if PAST and opt['replaced'] %}, CASE WHEN rp.dev IS NOT NULL THEN 'detection replaced at about ' || {{ lib.hm('w.s_ns + rp.b * ' ~ NS5, '%Y-%m-%d %H:%M') }} || ': ' || rp.n || ' detector numbers not used before started counting that day' END{% endif %}], lambda x: x IS NOT NULL), '; ') AS health_signal_note
+FROM win w LEFT JOIN todnote t USING (dev){{ ' LEFT JOIN sgr sr USING (dev)' if opt['signal_silent'] else '' }}{{ ' LEFT JOIN rep rp USING (dev)' if PAST and opt['replaced'] else '' }}
 LEFT JOIN (SELECT g.dev, string_agg(len(g.g) || ' detectors (det ' || array_to_string(g.g, ', ') || ') held ON together '
                   || CASE WHEN g.k = 1 THEN 'from ' || {{ lib.hm('w.s_ns + round(g.s0 * 1e9)::BIGINT') }} || ' for '
                           || {{ lib.dur('g.dur0') }} ELSE g.k || ' times from ' || {{ lib.hm('w.s_ns + round(g.s0 * 1e9)::BIGINT') }} END

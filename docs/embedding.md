@@ -78,6 +78,17 @@ sql_f, sql_s = health_sql("events", "detectors", summary=True)  # the two querie
   not known): the pulse-mode check (a predicted Presence detector that only pulses) then never flags a zone configured
   as Count, Advance or Yellow_Red (`health` looks for the column itself; `health_sql(..., configured=True)`).
 - `start` / `end`: the sample window (`end` exclusive); default each signal's first event to one second past its last.
+- `history=(counts, logged)`: the vehicle detectors' own past, two tables or views, 28 days before `start`: `DeviceId`, `Detector`,
+  `TimeStamp`, `Total` (ON counts per 15 minutes or per hour; rows with 0 are ignored) and `DeviceId`, `TimeStamp` (the 15-minute bins the
+  signal logged). Read once, however many groups or workers. The usual count of an hour is the median of the detector's past days of the same
+  type (weekday / weekend), without the days it was itself broken; it needs 3 such days. A finding of low counts goes when the detector has 60 % or
+  more of that usual, or when the usual is under 10 counts. A detector dead through its past, or short at night against its phase mates through
+  its past, is judged as without it. Options `own_usual`, `holiday_usual`, `flat_nights`, `replaced`.
+- `holidays=[dates]`: replaces the US list of `atspm_detector.holidays` (`[]`: none).
+- `open_ons="table"`: `DeviceId`, `DetectorType` (`Vehicle` / `Ped`), `Detector`, `TimeStamp`: the ONs (82, 90) from before `start` with no OFF
+  before it. One whose detector's next event in the window is another ON is ignored. A store and `live` know these themselves.
+- `detection replaced` in the findings is one row per signal with an empty `Detector` and `Confidence`: 5 or more detector numbers with no count
+  in the 14 or more past days began to count on one day. `Start` is when they did, to 5 minutes; `End` is the window's end.
 - Returns the findings table of the README; `summary=True` also the status table, one row per detector channel with
   actuations in the window and per calendar day. `health_status` in `predict` comes from the same checks and limits.
 - Store the events sorted by `DeviceId`, then `Timestamp`: `health` reads them once per group of signals, and an
@@ -111,8 +122,10 @@ a signal gets never depends on any other signal, on how runs are cut, or on whic
 ```python
 from atspm_detector import live
 r = live.live_run(con, "raw_data", "detectors", state=last_state, history="health_rows/*.parquet", ped_history="ped/*.parquet",
-                  horizon_days=3, now=None, complete_through=None, clock_ahead_minutes=60, ped_history_days=28)
-# tables on con: hl_final (the rows to add), hl_state (the next run's state), hl_rows (add to history), hl_ped (add to ped_history)
+                  det_history="det/*.parquet", horizon_days=3, now=None, complete_through=None, clock_ahead_minutes=60,
+                  ped_history_days=28, det_history_days=28, holidays=None)
+# tables on con: hl_final (the rows to add), hl_state (the next run's state), hl_rows (add to history), hl_ped (add to ped_history),
+# hl_det (add to det_history; only when a det_history is given, '' on the first run)
 # r.findings (each whole-day check's findings, TimeStamp = its midnight), r.checked, r.held_back
 ```
 
@@ -142,6 +155,13 @@ r = live.live_run(con, "raw_data", "detectors", state=last_state, history="healt
   `horizon_days + ped_history_days` days of it and pass it as `ped_history`; a check reads the `ped_history_days` before its window. Rows are
   read as the largest count per key, so a retried run's rows count once. About 0.4 kB of parquet per signal-day (about 250 rows on a busy
   signal: 96 logged quarter-hours and the press counts), against about 176 kB for `hl_rows`.
+- **Detector history**: the detectors' own past (`history=` above) needs 28 days, longer than the horizon. Each whole-day check writes `hl_det`
+  for the day it ends: the ONs per detector and hour (`TimeStamp`, `DeviceId`, `Detector`, `Total`) and a row with no `Detector` per hour, how many of its
+  quarter-hours the signal logged. Keep `horizon_days + det_history_days` days of it and pass it as `det_history`; repeated rows count
+  once. About 500 rows, 0.7 kB of parquet, per signal-day. With `det_history=None` no `hl_det` is written and the rules that need it are off. To have
+  them from the first day, fill it once from counts you already keep.
+- **ONs that never end**: the state carries a detector's or button's open ON for as long as it lasts, so it is stuck on in every check, also after
+  its start left the horizon.
 - **From 2.1**: a state written by 2.1 (one set of markers with no `DeviceId`) is converted on reading: every signal in it takes those
   markers, which is where each one was, and the runs it lists are listed for each of its signals and checked by run, as before. A signal that
   was behind the others in 2.1 lost those bins then; it goes on from the shared markers.

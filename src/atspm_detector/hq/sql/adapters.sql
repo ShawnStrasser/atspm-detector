@@ -7,10 +7,15 @@
 -- @step cov5 mat
 SELECT dev, b FROM rs5
 {% endmacro %}
-{# detectors with events (81 / 82) in the window #}
+{# detectors with events (81 / 82) in the window; open_before (2026-12-29, user, 2B019 stuck on since 12/24): and those with an ON
+   from before the window still open, no event since (the carry knows it).  gone: an open ON of old wiring (judge/past.sql rgn) #}
+{% macro gone() %}{% if PAST and opt['replaced'] %} AND NOT EXISTS (SELECT 1 FROM rgn r WHERE r.dev = c.dev AND r.det = c.det AND c.s < r.s){% endif %}{% endmacro %}
 {% macro dets() %}
 -- @step dets mat
-SELECT dev, det FROM d5 GROUP BY dev, det HAVING sum(nev) > 0
+SELECT dev, det FROM d5 GROUP BY dev, det HAVING sum(nev) > 0{% if opt['open_before'] %}
+
+UNION SELECT c.dev, c.det FROM fch c WHERE c.s < 0 AND NOT c.gap AND c.dur >= 300{{ gone() }}{% endif %}
+
 {% endmacro %}
 {# 5-min ON counts; time ON of chains not over a gap; time of unknown state (note 154q) #}
 {% macro bins() %}
@@ -55,7 +60,7 @@ SELECT h.*{% if pre %} REPLACE (h.dur - coalesce((SELECT sum(greatest(least(h.f,
        h.dur AS span, row_number() OVER (ORDER BY h.dev, h.det, h.s) AS hid FROM (
   SELECT dev, det, s / 1e9 AS s, f / 1e9 AS f, false AS open_end, f / 1e9 - s / 1e9 AS dur FROM rhold
   UNION ALL
-  SELECT c.dev, c.det, c.s / 1e9, w.T, true, c.dur FROM fch c JOIN win w USING (dev) WHERE NOT c.gap AND c.dur >= 300) h
+  SELECT c.dev, c.det, c.s / 1e9, w.T, true, c.dur FROM fch c JOIN win w USING (dev) WHERE NOT c.gap AND c.dur >= 300{{ gone() }}) h
 {% endmacro %}
 {# the median length of the closed single chains not over a gap (on_us tick counts: exact up to 1 s), their number np
    and their share lasting PULSE s or less (rounded to the ms, as today) #}

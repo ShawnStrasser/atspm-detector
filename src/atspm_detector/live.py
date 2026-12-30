@@ -1,10 +1,11 @@
 """Detector health for a run every 15 minutes, with state carried as tables, each signal on its own:
 
-    r = live_run(con, "raw_data", "detectors", state=..., history=..., ped_history=..., now=None, complete_through=None)
-        -> tables hl_final (rows of detector_health), hl_state, hl_rows, hl_ped; r.findings (each whole-day check's findings, with the
+    r = live_run(con, "raw_data", "detectors", state=..., history=..., ped_history=..., det_history=..., now=None, complete_through=None)
+        -> tables hl_final (rows of detector_health), hl_state, hl_rows, hl_ped (and hl_det, given a det_history); r.findings (each whole-day check's findings, with the
            check's midnight as TimeStamp), r.checked (the latest midnight checked), r.held_back (signal -> events left out by now)
 
-hl_state goes to the next run as state.  hl_rows are added to history, which only a whole-day check reads; hl_ped to ped_history.
+hl_state goes to the next run as state.  hl_rows are added to history, which only a whole-day check reads; hl_ped to ped_history,
+hl_det to det_history.
 
 Every signal is tracked on its own, as the other performance measures are: nothing a signal gets depends on any other signal.
   state       per signal: the end of its last written bin (9602), the midnight of its last whole-day check (9603), the quarter-hour
@@ -29,6 +30,12 @@ Every signal is tracked on its own, as the other performance measures are: nothi
               no Input is a logged bin), kept ped_history_days before the check window for the ped sudden stop (option stop_history),
               which needs 14 logged days of the 28 before a silence.  Rows are read as the largest count per key, so a retried run's
               rows count once.
+  det history the detectors' own past, for the options own_usual, holiday_usual, replaced and flat_nights: the ONs of each detector and hour
+              (hl_det: TimeStamp, DeviceId, Detector, Total; a row with no Detector: how many of the hour's quarter-hours the signal logged),
+              written by each whole-day check for the day it ends, about 25 rows a signal and up to 24 a detector and day, read
+              det_history_days before the check window.  Only for a caller that keeps it: det_history '' on a first run, None: neither written nor read.
+  open ONs    a detector's ON with no OFF is in the carry and a button's among the open ped ONs for as long as it lasts, so a check tells it
+              stuck on also when it began before the check's window (options open_before, stop_open_on).
 
 The steps of a long run are those of the same events cut into 15-minute runs, so any cutting gives the same rows (equal to one big run).
 A state written before 2.2.0 (one set of markers with no DeviceId) is converted on reading: every signal in it takes those markers,
@@ -68,6 +75,7 @@ ROW_COLUMNS = {"Tbl": TXT, "DeviceId": None, "TimeStamp": TS9, "Events": I4, "Fi
                "Parameter": I4, "All_First": TS9, "All_Last": TS9, "DetectorType": TXT, "Label": TXT, "Score": F8, "Run": I8}
 OUTPUT = "TimeStamp TIMESTAMP, DeviceId {d}, DetectorType VARCHAR, Detector BIGINT, Label VARCHAR, Score DOUBLE"
 PED_OUTPUT = "TimeStamp TIMESTAMP, DeviceId {d}, Input INTEGER, Presses INTEGER"
+DET_OUTPUT = "TimeStamp TIMESTAMP, DeviceId {d}, Detector INTEGER, Total INTEGER"
 NO_STATE = "detector_health state {!r} does not exist. Pass state '' only for a first run."
 
 
@@ -300,7 +308,24 @@ def _ped_history(con, ped_history, M, params, device_type):
     return ("hl_ph_counts", "hl_ph_logged")
 
 
-def _whole_day(con, M, detectors, history, ped_history, params, temp_dir, devices):
+def _det_history(con, det_history, M, params, device_type):
+    """(counts, logged) for health's options that read the detectors' own past: the saved hours and this run's, of the checked signals, in the
+    det_history_days before the check window, each key once (the largest count)."""
+    if not params["det_history_days"]:
+        return None
+    hi = M - pd.Timedelta(days=params["horizon_days"])
+    src = _source(con, det_history, "hl_det_hist")
+    parts = ["SELECT TimeStamp, DeviceId, Detector, Total FROM hl_det_out"]
+    if src:
+        parts.append(f"SELECT TimeStamp::TIMESTAMP, DeviceId::{device_type}, Detector::INTEGER, Total::INTEGER FROM {src}")
+    con.execute(f"""CREATE OR REPLACE TEMP TABLE hl_dh AS SELECT TimeStamp, DeviceId, Detector, max(Total) AS Total FROM ({' UNION ALL '.join(parts)}) p
+                    WHERE TimeStamp >= {_ts(hi - pd.Timedelta(days=params["det_history_days"]))} AND TimeStamp < {_ts(hi)} AND DeviceId IN (SELECT DeviceId FROM hl_chk) GROUP BY ALL""")
+    con.execute("CREATE OR REPLACE TEMP VIEW hl_dh_counts AS SELECT DeviceId, Detector, TimeStamp, Total FROM hl_dh WHERE Detector IS NOT NULL")
+    con.execute("CREATE OR REPLACE TEMP VIEW hl_dh_logged AS SELECT DeviceId, TimeStamp + q * INTERVAL 15 MINUTE AS TimeStamp FROM hl_dh, unnest(range(Total)) u(q) WHERE Detector IS NULL")
+    return ("hl_dh_counts", "hl_dh_logged")
+
+
+def _whole_day(con, M, detectors, history, ped_history, det_history, params, temp_dir, devices):
     """the whole-day check at midnight M of these signals: (late rows, findings with TimeStamp M)."""
     device_type = I._meta(con, STORE)["device_type"]
     con.register("hl_chk_in", pd.DataFrame({"DeviceId": list(devices)}))
@@ -309,6 +334,7 @@ def _whole_day(con, M, detectors, history, ped_history, params, temp_dir, device
     cut = M - pd.Timedelta(days=params["horizon_days"])
     hist = _typed_history(con, history, cut, device_type)
     ped_hist = _ped_history(con, ped_history, M, params, device_type)
+    det_hist = _det_history(con, det_history, M, params, device_type)
     path = os.path.join(temp_dir, f"check_{os.getpid()}.duckdb")
     for f in (path, path + ".wal"):
         if os.path.exists(f):
@@ -326,6 +352,14 @@ def _whole_day(con, M, detectors, history, ped_history, params, temp_dir, device
             if hist:
                 con.execute(f"INSERT INTO {c}{t} BY NAME SELECT {sel} FROM {hist} WHERE Tbl = '{t}' AND {tc} >= {_ts(cut)}")
             con.execute(f"INSERT INTO {c}{t} BY NAME SELECT {sel} FROM {STORE}.{t} WHERE {tc} >= {_ts(cut)} AND {mine}")
+        # the buttons ON since before the check's window (a store that saw it keeps the row, incremental.py's trim)
+        con.execute(f"""INSERT INTO {c}health_ped_events BY NAME SELECT DeviceId, t_on AS TimeStamp, 90 AS EventId, ch AS Parameter FROM hl_pon WHERE t_on < {_ts(cut)} AND {mine}""")
+        if params["det_history_days"]:      # the day before M, for the later checks' past
+            con.execute(f"""INSERT INTO hl_det_out
+                SELECT date_trunc('hour', TimeStamp::TIMESTAMP), DeviceId, Detector, sum(coalesce(Starts, 0) + coalesce(Relogged_Ons, 0)) AS n FROM {c}health_detector_5min
+                WHERE TimeStamp >= {_ts(M - DAY)} AND TimeStamp < {_ts(M)} GROUP BY ALL HAVING n > 0
+                UNION ALL SELECT date_trunc('hour', TimeStamp::TIMESTAMP), DeviceId, NULL, count(DISTINCT time_bucket(INTERVAL 15 MINUTE, TimeStamp::TIMESTAMP))
+                FROM {c}health_signal_5min WHERE TimeStamp >= {_ts(M - DAY)} AND TimeStamp < {_ts(M)} AND Events > 0 GROUP BY ALL""")
         con.execute(f"INSERT INTO {c}health_carry SELECT * FROM {STORE}.health_carry WHERE {mine}")
         con.execute(f"INSERT INTO {c}health_detector_phase SELECT * FROM {STORE}.health_detector_phase WHERE {mine}")
         given = B.empty_bins()
@@ -337,7 +371,7 @@ def _whole_day(con, M, detectors, history, ped_history, params, temp_dir, device
         if parts:
             given = pd.concat(parts, ignore_index=True)[B.BIN_COLS]
         r = I.judge_rows(con, detectors, store=CHECK, end=M, options=params["options"], ped=params["ped"], ped_options=params["ped_options"], ped_assign=params["ped_assign"],
-                         workers=params["workers"], limits=True, ped_history=ped_hist)
+                         workers=params["workers"], limits=True, ped_history=ped_hist, history=det_hist, holidays=params["holidays"])
         f, s = F.tables(con, r.detectors, r.periods, r.ped, r.ped_periods, r.windows, r.ped_windows, summary=True)
         spans, add, drop = B.held(con, CHECK, f, s, r.ped, known, M, M, params["ped"])
         late = B.late_rows(B.bins(con, f, s, known, M, 15, spans), given, known)
@@ -345,6 +379,7 @@ def _whole_day(con, M, detectors, history, ped_history, params, temp_dir, device
             con.execute(f"DELETE FROM {STORE}.health_carry WHERE TimeStamp = ? AND DeviceId = ? AND EventId = ? AND Parameter = ?", [t, d, code, par])
         for t, d, code, par in add:
             con.execute(f"INSERT INTO {STORE}.health_carry VALUES (?, ?, ?, ?, true)", [t, d, code, par])
+        I.drop_replaced(con, STORE, f)
         # the limits and ped inputs of the checked signals are replaced; the others' stay
         if r.limits is not None and len(r.limits):
             con.register("hl_lim_in", r.limits)
@@ -368,32 +403,34 @@ def _whole_day(con, M, detectors, history, ped_history, params, temp_dir, device
                 os.remove(g)
 
 
-def live_run(con, raw, detectors, *, state=None, history=None, ped_history=None, horizon_days=3, ped=True, options=None, ped_options=None, ped_assign=False,
-             workers=1, clock_ahead_minutes=60, now=None, complete_through=None, ped_history_days=PED_HISTORY_DAYS, temp_dir=None) -> LiveResult:
-    """One run: tables hl_final, hl_state, hl_rows and hl_ped on con (module docstring).  raw: this run's events (DeviceId, TimeStamp, EventId,
+def live_run(con, raw, detectors, *, state=None, history=None, ped_history=None, det_history=None, horizon_days=3, ped=True, options=None, ped_options=None, ped_assign=False,
+             workers=1, clock_ahead_minutes=60, now=None, complete_through=None, ped_history_days=PED_HISTORY_DAYS, det_history_days=H.PAST_DAYS,
+             holidays=None, temp_dir=None) -> LiveResult:
+    """One run: tables hl_final, hl_state, hl_rows, hl_ped and, given a det_history, hl_det on con (module docstring).  raw: this run's events (DeviceId, TimeStamp, EventId,
     Parameter); detectors: as health().  state: the last run's hl_state (DataFrame, path or function; '' for a first run).  history: saved hl_rows
-    (folder, glob, DataFrame or function); ped_history: saved hl_ped, the same way.  now: the caller's time on the controllers' clock (events at or
+    (folder, glob, DataFrame or function); ped_history: saved hl_ped, det_history: saved hl_det, the same way ('' for a first run; None: no hl_det).  now: the caller's time on the controllers' clock (events at or
     after now + clock_ahead_minutes are left out; a midnight is over for every signal once now is clock_ahead_minutes past it).
     complete_through: a time, or a table (DeviceId, Through): each signal's events are all in up to then, so its bins and midnights up to then
-    close without waiting for its next event.  ped_history_days: days of ped press counts kept before the check window (0: none)."""
+    close without waiting for its next event.  ped_history_days: days of ped press counts kept before the check window (0: none).
+    det_history_days: days of the detectors' hourly counts read before the check window.  holidays: as health()."""
     params = dict(horizon_days=horizon_days, ped=ped, options=options, ped_options=ped_options, ped_assign=ped_assign, workers=workers,
-                  ped_history_days=ped_history_days if ped else 0)
+                  ped_history_days=ped_history_days if ped else 0, det_history_days=det_history_days if det_history is not None else 0, holidays=holidays)
     temp_dir = temp_dir or tempfile.gettempdir()
     os.makedirs(temp_dir, exist_ok=True)
     device_type = next(r[1] for r in con.execute(f"DESCRIBE SELECT DeviceId FROM {raw}").fetchall())
     try:
-        return _live_run(con, raw, detectors, state, history, ped_history, params, clock_ahead_minutes, now, complete_through, temp_dir, device_type)
+        return _live_run(con, raw, detectors, state, history, ped_history, det_history, params, clock_ahead_minutes, now, complete_through, temp_dir, device_type)
     finally:
         _clean(con)
 
 
 def _clean(con):
-    """nothing of a run but its four outputs stays on the connection, as save() writes every table it can see."""
+    """nothing of a run but its five outputs stays on the connection, as save() writes every table it can see."""
     if con.execute("SELECT count(*) FROM duckdb_databases() WHERE database_name = ?", [STORE]).fetchall()[0][0]:
         I.detach_store(con, STORE)
     for kind, name in con.execute("""SELECT 'TABLE', table_name FROM duckdb_tables() WHERE starts_with(table_name, 'hl_')
                                      UNION ALL SELECT 'VIEW', view_name FROM duckdb_views() WHERE starts_with(view_name, 'hl_')""").fetchall():
-        if name not in ("hl_final", "hl_state", "hl_rows", "hl_ped"):
+        if name not in ("hl_final", "hl_state", "hl_rows", "hl_ped", "hl_det"):
             try:
                 con.execute(f"DROP {kind} IF EXISTS {name}")
             except Exception:       # a frame given as state or history
@@ -439,7 +476,7 @@ def _plan(devs, ebins, complete, now, clock_ahead, horizon):
     return plan
 
 
-def _live_run(con, raw, detectors, state, history, ped_history, params, clock_ahead_minutes, now, complete_through, temp_dir, device_type):
+def _live_run(con, raw, detectors, state, history, ped_history, det_history, params, clock_ahead_minutes, now, complete_through, temp_dir, device_type):
     horizon_days, ped, options = params["horizon_days"], params["ped"], params["options"]
     horizon = pd.Timedelta(days=horizon_days)
     I.attach_store(con, None, name=STORE, horizon_days=horizon_days, ped=ped)
@@ -454,7 +491,7 @@ def _live_run(con, raw, detectors, state, history, ped_history, params, clock_ah
             f"SELECT DeviceId, count(*) FROM {raw} WHERE TimeStamp >= {_ts(now + pd.Timedelta(minutes=clock_ahead_minutes))} GROUP BY 1").fetchall()}
     con.execute(f"""CREATE OR REPLACE TEMP TABLE hl_ev AS SELECT * FROM (SELECT DeviceId::{device_type} AS DeviceId, TimeStamp AS Timestamp, EventId, Parameter FROM {raw}
                     UNION ALL SELECT DeviceId, TimeStamp, Value::INT, Parameter FROM hl_s WHERE EventId = {PEND}){bound.replace('TimeStamp', 'Timestamp')}""")
-    for name, cols in (("hl_released", OUTPUT), ("hl_out", OUTPUT), ("hl_ped_out", PED_OUTPUT)):
+    for name, cols in (("hl_released", OUTPUT), ("hl_out", OUTPUT), ("hl_ped_out", PED_OUTPUT), ("hl_det_out", DET_OUTPUT)):
         con.execute(f"CREATE OR REPLACE TEMP TABLE {name} ({cols.format(d=device_type)})")
     # each signal: its markers, its first and last event and the quarters holding its events
     seen = con.execute("SELECT DeviceId, min(Timestamp), max(Timestamp) FROM hl_ev GROUP BY 1").fetchall()
@@ -512,7 +549,7 @@ def _live_run(con, raw, detectors, state, history, ped_history, params, clock_ah
             write(_live_step(con, stop, detectors, H._options(options)["preempt_holds"], horizon))
         checked = [d for d, v in plan.items() if stop in v["checks"]]
         if checked:
-            late, f = _whole_day(con, stop, detectors, history, ped_history, params, temp_dir, checked)
+            late, f = _whole_day(con, stop, detectors, history, ped_history, det_history, params, temp_dir, checked)
             write(late)
             found.append(f)
             out.checked = stop
@@ -534,6 +571,8 @@ def _live_run(con, raw, detectors, state, history, ped_history, params, clock_ah
     con.execute(f"INSERT INTO hl_runs SELECT m.b, m.DeviceId, {run_id}, false FROM hl_mk m WHERE m.DeviceId IN (SELECT DISTINCT DeviceId FROM hl_rows)")
     con.execute(f"DELETE FROM hl_runs USING hl_mk m WHERE hl_runs.DeviceId = m.DeviceId AND hl_runs.TimeStamp < m.b - INTERVAL ({horizon_days + 1}) DAY")
     con.execute("CREATE OR REPLACE TABLE hl_ped AS SELECT * FROM hl_ped_out ORDER BY TimeStamp, DeviceId, Input NULLS FIRST")
+    if params["det_history_days"]:
+        con.execute("CREATE OR REPLACE TABLE hl_det AS SELECT * FROM hl_det_out ORDER BY TimeStamp, DeviceId, Detector NULLS FIRST")
     long_lim = " UNION ALL ".join(f"SELECT NULL::TIMESTAMP, DeviceId, {c}, det, {k}::DOUBLE FROM hl_limits" for k, c in LIMIT_CODES.items())
     con.execute(f"""CREATE OR REPLACE TABLE hl_state AS
         SELECT TimeStamp::TIMESTAMP AS TimeStamp, DeviceId, EventId::INTEGER AS EventId, Parameter::INTEGER AS Parameter, NULL::DOUBLE AS Value FROM {s}health_carry
@@ -555,8 +594,8 @@ def _live_run(con, raw, detectors, state, history, ped_history, params, clock_ah
     return out
 
 
-def empty_run(con, state, raw="raw_data"):
-    """a run with no events: tables hl_final, hl_rows and hl_ped with no rows, in all their columns, and hl_state as it was."""
+def empty_run(con, state, raw="raw_data", det=False):
+    """a run with no events: tables hl_final, hl_rows and hl_ped (det: and hl_det) with no rows, in all their columns, and hl_state as it was."""
     src = _source(con, state, "hl_state_in")
     if src is None and isinstance(state, str) and state:
         raise FileNotFoundError(NO_STATE.format(state))
@@ -567,6 +606,8 @@ def empty_run(con, state, raw="raw_data"):
         con.execute(f"CREATE OR REPLACE TABLE hl_state (TimeStamp TIMESTAMP, DeviceId {dtype}, EventId INTEGER, Parameter INTEGER, Value DOUBLE)")
     con.execute(f"CREATE OR REPLACE TABLE hl_final ({OUTPUT.format(d=dtype)})")
     con.execute(f"CREATE OR REPLACE TABLE hl_ped ({PED_OUTPUT.format(d=dtype)})")
+    if det:
+        con.execute(f"CREATE OR REPLACE TABLE hl_det ({DET_OUTPUT.format(d=dtype)})")
     cols = ", ".join(f'"{k}" {t or dtype}' for k, t in ROW_COLUMNS.items())
     con.execute(f"CREATE OR REPLACE TABLE hl_rows ({cols})")
     _clean(con)

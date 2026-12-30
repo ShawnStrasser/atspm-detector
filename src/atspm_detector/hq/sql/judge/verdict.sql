@@ -21,7 +21,7 @@ SELECT x.dev, x.det, s.s_stuck_v AS v_stuck,
 {% else %}  CASE WHEN x.count_on_ok THEN {{ lib.sc('coalesce(x.hi_min_c, 0)', 'l.lim_count_on', 'l.bad_count_on') }} END AS v_count_on,
 {% endif %}
   CASE WHEN x.fn = 'Bike' THEN NULL WHEN x.silent THEN 0.0 {{ 'WHEN x.lc_d THEN 0.0' if lc else '' }}
-       {{ 'WHEN x.drop_b1 - x.drop_b0 < 3 THEN least(x.sd, 0.5)' if opt['silent_limits'] else '' }} ELSE x.sd END AS v_dropout,
+       {{ 'WHEN ' ~ ('x.sd IS NOT NULL AND ' if opt['open_before'] else '') ~ 'x.drop_b1 - x.drop_b0 < 3 THEN least(x.sd, 0.5)' if opt['silent_limits'] else '' }} ELSE x.sd END AS v_dropout,
   CASE WHEN x.fn = 'Bike' OR NOT x.geh_ok THEN NULL {{ 'WHEN x.lc_l THEN 0.0' if lc else '' }}
        {% if opt['long_zone'] %}WHEN x.geh_drop IS NOT NULL AND x.occ_own >= 3.0 AND x.occ_own >= 3.0 * coalesce(x.occ_mates, 1.0) THEN {{ lvl }} WHEN x.occ_own >= 1.0 AND coalesce(x.occ_after, 0) >= 0.25 THEN 0.0{% endif %}
 

@@ -38,6 +38,8 @@ The SQL lives in Jinja templates (hq/sql, rendered by hq/plan.py; this module ch
                             the detectors pass 1 calls bad as yardsticks)
   judge/measures.sql ...    15-min occupancy context, Count zone held ON, per-ON statistics, too fast / too many, hourly
                             GEH, spiky bursts, holds with their queue context, busy at night
+  history.sql, judge/past.sql, judge/own_usual.sql   only with the detectors' own past (health(history=)): its counts by day and hour;
+                            the detectors a replacement brought; the low-count claims that are its usual, or a replacement's, taken away
   judge/verdict.sql ...     limits, scores, resolver / severity (CASE logic), categories, reason text; the periods table
 """
 from __future__ import annotations
@@ -50,6 +52,7 @@ from pathlib import Path
 import pandas as pd
 
 from .flash import without_flash
+from .holidays import holiday_days
 from .local_events import local_events
 from .hq import plan as _plan
 from .hq import render as _render
@@ -145,7 +148,24 @@ OPTIONS = {"silent_limits": True, "silent_merge": True, "no_recovery_cap": True,
            # 01-05 h of each night it was flagged (the flagged nights of the time-of-day check; with no daily pattern:
            # every night), misses vehicles at night on 21-05 h of every night (the hours that check judges); no daily
            # pattern stays over the window (judge/periods.sql).  Approved 2026-12-09
-           "night_periods": True}
+           "night_periods": True,
+           # 2026-12-29 (approved by the owner; the next four act only with the detectors' own past, health(history=)): no "silent",
+           # "counts dropped" or "misses vehicles at night" on a detector at OWN_USUAL share or more of its own usual counts for the
+           # same hours and day type, or whose usual there is under OWN_USUAL counts (judge/own_usual.sql)
+           "own_usual": True,
+           # its usual on a holiday and the day before one: the lower of its weekday and weekend usual (holidays.py, or holidays=)
+           "holiday_usual": True,
+           # REPLACED numbers or more unused before start counting on one day: the detection was replaced -- one note for the signal, no
+           # silence or count drop from it, no ON left open on the old numbers (judge/past.sql, own_usual.sql)
+           "replaced": True,
+           # no daily pattern needs FLAT_NIGHTS whole nights and counts in them (also with no past) and, with a past, a night share
+           # above the detector's own past days' (judge/assemble.sql)
+           "flat_nights": True,
+           # 2026-12-29: patterns 254 and 255 are no timing plan (judge/closure.sql)
+           "flash_not_plan": True,
+           # 2026-12-29 (user, 2B019 stuck on since 12/24, told "silent"): an ON from before the window still open is judged (stuck on) though the
+           # detector sent nothing in the window: a store knows it from its carry, health() from open_ons= (adapters.sql dets)
+           "open_before": True}
 OPTIONS_OFF = {k: (None if k == "lane_pairs" else k == "occ_strict") for k in OPTIONS}   # 1.2.0, time ON not imputed
 NEMA_PAIRS = ((2, 5), (1, 6), (3, 8), (4, 7))
 # option preempt_holds: a preemption runs from its call input on (102) or entry (105) to the first input off (104), max
@@ -168,6 +188,18 @@ PULSE = {"n": 200, "share": 0.8, "s": 0.2}
 # note 154ac (with closure_1h): a lane closure with faults of the detector's own on the same calendar day on both sides
 # (sides 2; 1 = either side) is part of the fault; all: every closure (False: only the quarter-hour candidates)
 LC_FAULT_DAY = {"sides": 2, "all": True}
+# 2026-12-29: the detector's own past (option own_usual): share of its usual that is no fault, the usual under which nothing is told
+# (counts), past days needed of the type (days), logged share of the hours on such a day (cover); a past day under broken x the
+# usual's median was a fault of its own; a median past day under dead counts is no usual (own_usual.sql)
+OWN_USUAL = {"share": 0.6, "counts": 10, "days": 3, "cover": 0.9, "broken": 0.1, "dead": 10}
+# option replaced: at least numbers new detector numbers in one day, each with >= counts ONs, none of them used in >= days past days
+REPLACED = {"numbers": 5, "counts": 10, "days": 14}
+# option flat_nights: whole nights (cover of 01-05 logged) and counts in them; the quantile of the past days' night shares, from >= days of
+# them, without its broken ones (a share over broken x the median's on night counts an hour or more)
+FLAT_NIGHTS = {"nights": 2, "counts": 10, "cover": 0.7, "q": 0.95, "days": 7, "broken": 3.0, "night": 10}
+FLASH_PATTERNS = (254, 255)
+PAST_DAYS = 28                          # how far before the window the past is read
+PAST_TABLES = ("past", "pday", "pgone")     # hq/sql/history.sql: what the judge reads of it
 MAX_DAYS = 92                           # longest window health() takes (a guard, not a dtype limit: bins INT32,
                                          # times BIGINT ns); memory ~15 MB per signal-day (note 154)
 PREFIX = "hq_"
@@ -251,13 +283,14 @@ def _tables(LJ: dict, R: dict) -> dict:
 
 def _context(opt: dict, periods: bool, windows: bool, start, end, probabilities: bool, configured: bool,
              bin_origin: str = "window", store: str = "", overlap: tuple | None = OVERLAP_FNS, phase_only: bool = False,
-             fixed_origin: bool | None = None) -> dict:
+             fixed_origin: bool | None = None, past: bool = False, hol: tuple = ()) -> dict:
     """everything the health templates read: the options, the inputs' shape, the bin origin, the limits and the
     constants.  store: the store's name and a dot, for steps reading a store (empty: a batch run's temp tables); overlap:
     the functions whose green overlap the extractor keeps (OVFN; None: every detector with a phase); phase_only: the
     detectors table is read for each detector's phase only (an update); fixed_origin: the extractor's times count from
     the epoch (ORG) rather than each signal's window start, as with bin_origin "clock" and in every store (design 3.4), so
-    a double expression on a time gives the same bits for any window and any chunking; TE: the window end on that axis."""
+    a double expression on a time gives the same bits for any window and any chunking; TE: the window end on that axis.
+    past: the detectors' own past is bound (@PAST@, @PDAY@, @PGONE@); hol: the window's days (since the epoch) read as holidays."""
     if bin_origin not in BIN_ORIGINS:
         raise ValueError(f"bin_origin must be one of {BIN_ORIGINS}")
     LJ, R = _json("health_limits.json"), _json("health_v4_refs.json")
@@ -273,6 +306,7 @@ def _context(opt: dict, periods: bool, windows: bool, start, end, probabilities:
                       for f in sorted({k.split("|")[0] for k in LJ["h24"]["stuck_s"]})]}
     groups = (lambda m: [[k for k in KEYS if m[k] == g] for g in sorted(set(m.values()))])
     fixed = bin_origin == "clock" if fixed_origin is None else fixed_origin
+    xc = past and (opt["own_usual"] or opt["replaced"])     # judge/own_usual.sql runs: the steps after it read its silences and runs
     return dict(opt=opt, periods=periods, windows=windows, clock=bin_origin == "clock", start=start, end=end,
                 probabilities=probabilities, configured=configured, OVFN=overlap, store=store, phase_only=phase_only,
                 ORG="0" if fixed else "w.s_ns", TE="(w.e_ns / 1e9)" if fixed else "w.T",
@@ -280,7 +314,9 @@ def _context(opt: dict, periods: bool, windows: bool, start, end, probabilities:
                 TFC=math.ceil(max(tf["gap_s_stopbar"], tf["gap_s_other"]) * 10), LJ=LJ, T=_tables(LJ, R), D=D, NS5=NS5, NSH=NSH, NSQ=NSQ, DAYNS=DAYNS,
                 ALLOWED=ALLOWED, FNS=FNS, PROB=PROB, PROBCOLS=list(PROB.values()), C7=C7, KEYS=KEYS, STAT=STAT,
                 FAMS=groups(FAMILY), EVS=groups(EVID), CATEGORY=CATEGORY, NO_SHARED=NO_SHARED, WHOLE=WHOLE,
-                NEMA_PAIRS=NEMA_PAIRS, PREEMPT=PREEMPT, M=MATE_HOURS, CY=CLEAN_YARD, PULSE=PULSE, LCF=LC_FAULT_DAY)
+                NEMA_PAIRS=NEMA_PAIRS, PREEMPT=PREEMPT, M=MATE_HOURS, CY=CLEAN_YARD, PULSE=PULSE, LCF=LC_FAULT_DAY,
+                PAST=past, HOL=hol if opt["holiday_usual"] else (), XC=xc, SIL="silok" if xc else "silall", MHR="mhok" if xc else "mhrun",
+                LVR="lvok" if xc else "lvr", OWN=OWN_USUAL, REPL=REPLACED, FNL=FLAT_NIGHTS, FLASHP=FLASH_PATTERNS)
 
 
 FINAL, PERIODS_FINAL = (s for _, s, _ in _plan.steps(_render.render("outputs/tables.sql")))
@@ -289,6 +325,11 @@ FINAL, PERIODS_FINAL = (s for _, s, _ in _plan.steps(_render.render("outputs/tab
 # the carry of a batch run: nothing carried in (a store binds its table here, design 2.2)
 NO_CARRY = (f"(SELECT DeviceId, NULL::TIMESTAMP_NS AS TimeStamp, NULL::INTEGER AS EventId, NULL::INTEGER AS Parameter "
             f"FROM {PREFIX}win WHERE false)")
+
+
+def _past_subs(where: str = PREFIX) -> dict:
+    """the sources of the detectors' own past (PAST_TABLES), here or in a job file."""
+    return {"@PAST@": f"{where}past", "@PDAY@": f"{where}pday", "@PGONE@": f"{where}pgone"}
 
 
 def _subs(events: str, detectors: str, windows: str | None, distinct: bool = True) -> dict:
@@ -302,18 +343,24 @@ def _subs(events: str, detectors: str, windows: str | None, distinct: bool = Tru
 def build(events: str = "events", detectors: str = "detectors", windows: str | None = None, start=None, end=None,
           upto: str | None = None, probabilities: bool = True, distinct: bool = True, options: dict | None = None,
           periods: bool = False, configured: bool = False, bin_origin: str = "window",
-          preempt: str | None = None) -> _plan.Plan:
+          preempt: str | None = None, past: str | None = None, hol: tuple = (), carry: str | None = None) -> _plan.Plan:
     """the health steps; `windows` (optional): a table DeviceId, s_ns, e_ns (epoch ns) of the sample windows (predict
     passes its own); `upto`: stop after that step (testing); `options`: OPTIONS overrides; `periods`: also the steps
     of the periods table (PERIODS_FINAL); `configured`: the detectors table has a configured_function column;
     `bin_origin`: "window" (each signal's window start, default) or "clock" (the quarter-hour at or before it);
-    `preempt`: the table option preempt_holds reads the preempt events from (default: the events table)."""
+    `preempt`: the table option preempt_holds reads the preempt events from (default: the events table); `past`: what the names
+    of the tables of the detectors' own past start with (_past; None: no past), `hol`: the holidays of the window; `carry`: the
+    table of the ONs open when the window starts (_open_carry; None: none)."""
     q = _plan.Plan(PREFIX, _options(options))
     q.subs.update(_subs(events, detectors, windows, distinct))
     if preempt is not None:
         q.subs["@PREEMPT@"] = preempt
+    if past is not None:
+        q.subs.update(_past_subs(past))
+    if carry is not None:
+        q.subs["@CARRY@"] = carry
     q.render("health.sql", **_context(q.opt, periods, windows is not None, start, end, probabilities, configured,
-                                      bin_origin))
+                                      bin_origin, past=past is not None, hol=hol))
     if upto is not None:
         q.ctes = q.ctes[:[n for n, _, _ in q.ctes].index(upto) + 1]
     return q
@@ -347,11 +394,47 @@ def health_sql(events_table: str = "events", detectors_table: str = "detectors",
 
 @lru_cache(maxsize=8)
 def _script(events_table: str, detectors_table: str, probs: bool, distinct: bool, opt: tuple = (), periods: bool = False,
-            configured: bool = False, bin_origin: str = "window", preempt: str | None = None):
+            configured: bool = False, bin_origin: str = "window", preempt: str | None = None, past: str | None = None,
+            hol: tuple = (), carry: str | None = None):
     q = build(events_table, detectors_table, f"{PREFIX}wpart", probabilities=probs, distinct=distinct,
-              options=dict(opt), periods=periods, configured=configured, bin_origin=bin_origin, preempt=preempt)
+              options=dict(opt), periods=periods, configured=configured, bin_origin=bin_origin, preempt=preempt, past=past, hol=hol,
+              carry=carry)
     stmts, drops = q.script([FINAL, PERIODS_FINAL] if periods else [FINAL])
     return q, stmts, drops
+
+
+def _past(con, history, holidays, opt: dict) -> tuple:
+    """the detectors' own past (history: (counts, logged), see health) of the windows in hq_wall as the tables hq_past, hq_pday and
+    hq_pgone (hq/sql/history.sql): the window's holidays, as days since the epoch."""
+    lo, hi = con.execute(f"SELECT min(s_ns) // {DAYNS}, max(e_ns) // {DAYNS} FROM {PREFIX}wall").fetchall()[0]
+    if lo is None:
+        lo = hi = 0
+    hol = set(holiday_days(lo - PAST_DAYS, hi + 1, holidays)) if opt["holiday_usual"] else set()
+    text = _render.render("history.sql", counts=history[0], logged=history[1], days=PAST_DAYS, hol=sorted(d for d in hol if d <= hi),
+                          replaced=REPLACED if opt["replaced"] else None)
+    for n, s, _ in _plan.steps(text):
+        con.execute(f"CREATE OR REPLACE TEMP TABLE {PREFIX}{n} AS {s}")
+    return tuple(d for d in range(lo, hi + 1) if d in hol or d + 1 in hol)      # a holiday, or the day before one
+
+
+def _drop_past(con) -> None:
+    for n in PAST_TABLES + ("pcnt", "prep", "oons"):
+        con.execute(f"DROP TABLE IF EXISTS {PREFIX}{n}")
+
+
+def _open_carry(con, open_ons: str, events: str) -> None:
+    """the vehicle ONs open when each window of hq_wall starts (open_ons, see health) as the rows a store carries -> hq_oons.  Not one whose detector's
+    first event in the window is another ON: its OFF was lost before the window, so nothing says how long it lasted."""
+    con.execute(f"""CREATE OR REPLACE TEMP TABLE {PREFIX}oons AS
+        WITH o AS (SELECT w.DeviceId, w.s_ns, w.e_ns, o.Detector::INT AS det, max(epoch_ns(o.TimeStamp::TIMESTAMP)) AS t
+                   FROM {open_ons} o JOIN {PREFIX}wall w ON CAST(w.DeviceId AS VARCHAR) = CAST(o.DeviceId AS VARCHAR)
+                   WHERE o.DetectorType = 'Vehicle' AND o.Detector BETWEEN 1 AND 64 AND epoch_ns(o.TimeStamp::TIMESTAMP) < w.s_ns GROUP BY ALL),
+        f AS (SELECT o.DeviceId, o.det, arg_min(e.EventId, (e.Timestamp, -e.EventId)) AS ev FROM o JOIN {events} e
+              ON e.DeviceId = o.DeviceId AND e.Parameter = o.det AND e.EventId IN (81, 82)
+              WHERE epoch_ns(e.Timestamp) >= o.s_ns AND epoch_ns(e.Timestamp) < o.e_ns GROUP BY ALL),
+        k AS (SELECT o.* FROM o LEFT JOIN f USING (DeviceId, det) WHERE f.ev IS DISTINCT FROM 82)
+        SELECT DeviceId, make_timestamp_ns(t) AS TimeStamp, 9222 AS EventId, det AS Parameter FROM k
+        UNION ALL SELECT DISTINCT DeviceId, make_timestamp_ns(s_ns), 9402, 0 FROM k""")
 
 
 def _cols(con, table: str) -> set:
@@ -361,7 +444,7 @@ def _cols(con, table: str) -> set:
 def health(con, events_table: str = "events", detectors_table: str = "detectors", start=None, end=None,
            windows_table: str | None = None, max_events: int | None = 4_000_000,
            distinct: bool = True, options: dict | None = None, periods: bool = False, workers: int = 1,
-           bin_origin: str = "window", preempt_table: str | None = None):
+           bin_origin: str = "window", preempt_table: str | None = None, history=None, holidays=None, open_ons: str | None = None):
     """Run the detector health on an existing DuckDB connection (the tables stay where they are) and return a DataFrame
     (columns OUT_COLS, one row per detector), or with periods=True the tuple (detectors, periods): periods has one row
     per period (PERIOD_COLS) -- DeviceId, Detector, start, end (local), condition ('stuck on', 'silent', 'counts
@@ -390,14 +473,20 @@ def health(con, events_table: str = "events", detectors_table: str = "detectors"
     the epoch (the bins and the time axis of the incremental store: its answers equal this run's).
     `preempt_table` (option preempt_holds): a table holding the preempt events (DeviceId, Timestamp, EventId,
     Parameter) when `events_table` does not (predict keeps them out of its classifier events); default: `events_table`.
-    An `events_table` that is a view is read from a copy (local_events)."""
+    An `events_table` that is a view is read from a copy (local_events).
+    `history`: (counts, logged), two tables or views of the detectors' own past, for the options own_usual, holiday_usual, replaced
+    and flat_nights: counts DeviceId, Detector, TimeStamp, Total (the ONs of each 15 minutes or hour; zeros not needed), logged
+    DeviceId, TimeStamp (the 15-minute bins the signal logged anything).  Read: the PAST_DAYS days before each window.  None: the rules
+    that need it are off.  `holidays`: the dates to read as holidays (None: holidays.py's list; []: none).
+    `open_ons`: a table DeviceId, DetectorType, Detector, TimeStamp of the ONs from before the window with no OFF since (option open_before; the
+    'Vehicle' rows are read here)."""
     with local_events(con, events_table) as table:
         return _health(con, table, detectors_table, start, end, windows_table, max_events, distinct, options, periods,
-                       workers, bin_origin, preempt_table)
+                       workers, bin_origin, preempt_table, history, holidays, open_ons)
 
 
 def _health(con, events_table, detectors_table, start, end, windows_table, max_events, distinct, options, periods,
-            workers, bin_origin, preempt_table):
+            workers, bin_origin, preempt_table, history=None, holidays=None, open_ons=None):
     opt = tuple(sorted(_options(options).items()))
     if bin_origin not in BIN_ORIGINS:
         raise ValueError(f"bin_origin must be one of {BIN_ORIGINS}")
@@ -424,19 +513,31 @@ def _health(con, events_table, detectors_table, start, end, windows_table, max_e
     groups = _wall_groups(con, max_events, bin_origin)
     job = (probs, distinct, opt, periods, cfg, bin_origin)
     nf = 2 if periods else 1
+    extra = []
     try:
+        hol = ()
+        if history:
+            hol = _past(con, history, holidays, dict(opt))
+            extra += PAST_TABLES
+        if open_ons and dict(opt)["open_before"]:
+            _open_carry(con, open_ons, events_table)
+            extra.append("oons")
+
+        def given(where):
+            return dict(past=where if history else None, hol=hol, carry=f"{where}oons" if "oons" in extra else None)
         if workers > 1 and len(groups) > 1:
-            _, stmts, drops = _script(f"{PREFIX}events", f"{PREFIX}job.detectors", *job)
+            _, stmts, drops = _script(f"{PREFIX}events", f"{PREFIX}job.detectors", *job, **given(f"{PREFIX}job."))
             pre = dict(opt)["preempt_holds"]
             src = events_table if not (pre and preempt_table) else (
                 f"(SELECT DeviceId, Timestamp, EventId, Parameter FROM {events_table} UNION ALL "
                 f"SELECT DeviceId, Timestamp, EventId, Parameter FROM {preempt_table})")
             res = _run.parallel(con, groups, src, detectors_table, (stmts, drops), nf, workers,
-                                ALLOWED + (PREEMPT["codes"] if pre else ()))
+                                ALLOWED + (PREEMPT["codes"] if pre else ()), extra=tuple(extra))
         else:
-            q, stmts, drops = _script(events_table, detectors_table, *job, preempt=preempt_table)
+            q, stmts, drops = _script(events_table, detectors_table, *job, preempt=preempt_table, **given(PREFIX))
             res = _run_groups(con, q, stmts, drops, groups, nf)
     finally:
+        _drop_past(con)
         con.execute(f"DROP TABLE IF EXISTS {PREFIX}wall")
     return _frames(res, periods)
 
