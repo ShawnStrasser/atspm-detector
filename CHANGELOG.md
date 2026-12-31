@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- `replaced`: 4 new detector numbers starting on one day are a replaced detection (was 5). The old numbers no longer read as silent.
+
 ## 2.4.0 - each detector judged against its own past, detection replaced, stricter lane closures, bike groups
 
 **Health: a detector is also judged against its own past**

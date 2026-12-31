@@ -203,7 +203,8 @@ LC_FAULT_DAY = {"sides": 2, "all": True}
 # usual's median was a fault of its own; a median past day under dead counts is no usual (own_usual.sql)
 OWN_USUAL = {"share": 0.6, "counts": 10, "days": 3, "cover": 0.9, "broken": 0.1, "dead": 10}
 # option replaced: at least numbers new detector numbers in one day, each with >= counts ONs, none of them used in >= days past days
-REPLACED = {"numbers": 5, "counts": 10, "days": 14}
+# 2026-12-31: 5 -> 4. In 61 days of about 1,000 signals 4 numbers started together once, as all 11 old ones stopped; 3 never did.
+REPLACED = {"numbers": 4, "counts": 10, "days": 14}
 # option closure_own_usual: the share of its usual a closed lane keeps at most; the usual = the median of its past days of the type (days or
 # more) without the mostly silent ones (under silent x its days-th highest); others: counts of the other phases needed to adjust it
 CLOSURE_USUAL = {"share": 0.15, "days": 3, "silent": 0.5, "others": 50}

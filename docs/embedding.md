@@ -87,7 +87,7 @@ sql_f, sql_s = health_sql("events", "detectors", summary=True)  # the two querie
 - `holidays=[dates]`: replaces the US list of `atspm_detector.holidays` (`[]`: none).
 - `open_ons="table"`: `DeviceId`, `DetectorType` (`Vehicle` / `Ped`), `Detector`, `TimeStamp`: the ONs (82, 90) from before `start` with no OFF
   before it. One whose detector's next event in the window is another ON is ignored. A store and `live` know these themselves.
-- `detection replaced` in the findings is one row per signal with an empty `Detector` and `Confidence`: 5 or more detector numbers with no count
+- `detection replaced` in the findings is one row per signal with an empty `Detector` and `Confidence`: 4 or more detector numbers with no count
   in the 14 or more past days began to count on one day. `Start` is when they did, to 5 minutes; `End` is the window's end.
 - Returns the findings table of the README; `summary=True` also the status table, one row per detector channel with
   actuations in the window and per calendar day. `health_status` in `predict` comes from the same checks and limits.

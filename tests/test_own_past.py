@@ -275,10 +275,11 @@ def test_a_new_detector_that_fails_after_the_replacement_is_told():
     assert told(f, "silent").Detector.tolist() == [11]
 
 
-def test_new_detectors_need_five_numbers_and_a_past():
+def test_new_detectors_need_four_numbers_and_a_past():
     ev = replaced_log()
-    four = ev[~ev.Parameter.isin([15, 16]) | ~ev.EventId.isin([81, 82])]
-    assert "detection replaced" not in set(batch(four, past(), det=BOTH).Label)
+    four, three = (ev[~ev.Parameter.isin(gone) | ~ev.EventId.isin([81, 82])] for gone in ([15, 16], [14, 15, 16]))
+    assert "detection replaced" in set(batch(four, past(), det=BOTH).Label)
+    assert "detection replaced" not in set(batch(three, past(), det=BOTH).Label)
     assert "detection replaced" not in set(batch(ev, past(days=10), det=BOTH).Label)      # a signal not seen for long: nothing is known to be unused
     assert "detection replaced" not in set(batch(ev, det=BOTH).Label)
 
